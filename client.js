@@ -42,44 +42,67 @@ window.__ModuleLoader__.load({
 @keyframes sw-ring{ 0%{ transform:scale(.95); opacity:.9 } 100%{ transform:scale(1.55); opacity:0 } }
 @keyframes sw-pulse-rec{ 0%{ box-shadow:0 0 0 0 rgba(255,80,70,.55), 0 10px 34px rgba(60,120,255,.45) } 70%{ box-shadow:0 0 0 22px rgba(255,80,70,0), 0 10px 34px rgba(60,120,255,.45) } 100%{ box-shadow:0 0 0 0 rgba(255,80,70,0), 0 10px 34px rgba(60,120,255,.45) } }
 
-.sw-mode{ position:fixed; inset:0; z-index:80; pointer-events:none; background:transparent; overflow:hidden;
+.sw-mode{ position:fixed; inset:0; z-index:80; pointer-events:auto; background:#05070d; overflow:hidden;
   font:inherit; color:#f2f5fb; animation:sw-in .22s ease both; }
-@keyframes sw-in{ from{ opacity:0; transform:scale(.992) } to{ opacity:1; transform:none } }
+@keyframes sw-in{ from{ opacity:0 } to{ opacity:1 } }
 .sw-stage{ position:absolute; inset:0; width:100%; height:100%; object-fit:contain; background:#05070d; }
-.sw-vig{ position:absolute; inset:0; pointer-events:none;
-  background: radial-gradient(ellipse at center, transparent 55%, rgba(0,0,0,.45) 100%); }
-.sw-top{ position:absolute; left:0; right:0; top:0; display:flex; align-items:center; gap:10px; padding:10px 18px;
-  background:rgba(8,11,18,.78); backdrop-filter:blur(20px) saturate(1.4); -webkit-backdrop-filter:blur(20px); border-bottom:1px solid rgba(255,255,255,.08); pointer-events:auto; z-index:3; }
-.sw-top > *{ pointer-events:auto; }
-.sw-orb-sm{ width:30px; height:30px; border-radius:50%;
+.sw-top{ position:absolute; left:50%; top:12px; transform:translateX(-50%); display:flex; align-items:center; gap:10px;
+  padding:8px 12px 8px 10px; border-radius:26px; z-index:5; max-width:calc(100vw - 24px);
+  background:rgba(10,14,24,.72); backdrop-filter:blur(22px) saturate(1.4); -webkit-backdrop-filter:blur(22px);
+  border:1px solid rgba(255,255,255,.12); box-shadow:0 14px 40px rgba(0,0,0,.45); }
+.sw-orb-sm{ width:26px; height:26px; border-radius:50%; flex:none;
   background: radial-gradient(circle at 34% 28%, #f2fbff 0%, #9fd8ff 22%, #4f9dff 55%, #2f63e8 82%, #1b3fb8 100%);
-  box-shadow:0 0 16px rgba(79,157,255,.55); }
-.sw-name{ font-size:14px; font-weight:650; letter-spacing:.02em; }
-.sw-tag{ font-size:11px; color:rgba(242,245,251,.5); }
-.sw-chip{ display:inline-flex; align-items:center; gap:5px; padding:3px 9px; border-radius:20px; font-size:11.5px;
+  box-shadow:0 0 14px rgba(79,157,255,.55); }
+.sw-name{ font-size:13.5px; font-weight:650; letter-spacing:.02em; white-space:nowrap; }
+.sw-tag{ font-size:11px; color:rgba(242,245,251,.5); max-width:180px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.sw-chip{ display:inline-flex; align-items:center; gap:5px; padding:2px 8px; border-radius:20px; font-size:11px; white-space:nowrap;
   background:rgba(255,255,255,.08); border:1px solid rgba(255,255,255,.12); }
 .sw-dot{ width:6px; height:6px; border-radius:50%; }
-.sw-exit{ margin-left:auto; display:inline-flex; align-items:center; gap:6px; padding:5px 12px; border-radius:18px;
-  border:1px solid rgba(255,255,255,.18); background:rgba(10,14,24,.5); color:#f2f5fb; font:inherit; font-size:12px; cursor:pointer; }
-.sw-exit:hover{ background:rgba(255,255,255,.12); }
+.sw-exit{ padding:5px 12px; border-radius:18px; border:1px solid rgba(255,255,255,.16); background:rgba(255,255,255,.06);
+  color:#f2f5fb; font:inherit; font-size:12px; cursor:pointer; white-space:nowrap; }
+.sw-exit:hover{ background:rgba(255,255,255,.14); }
 
-.sw-caption{ position:absolute; left:50%; bottom:104px; transform:translateX(-50%); width:min(640px, calc(100vw - 40px));
-  display:flex; flex-direction:column; align-items:center; gap:6px; pointer-events:none; z-index:3; }
-.sw-say{ font-size:15px; line-height:1.45; text-align:center; color:#fff; padding:5px 12px; border-radius:12px;
-  background:rgba(6,8,14,.74); backdrop-filter:blur(12px); max-width:640px; animation:sw-fade .2s ease both; }
-.sw-act{ font-family:Consolas,'SF Mono',monospace; font-size:11.5px; color:rgba(242,245,251,.7); text-shadow:0 1px 6px rgba(0,0,0,.8); }
-.sw-log{ display:flex; flex-direction:column; gap:2px; align-items:center; max-height:70px; overflow-y:auto; width:100%; }
-.sw-log::-webkit-scrollbar{ width:4px } .sw-log::-webkit-scrollbar-thumb{ background:rgba(255,255,255,.2) }
-.sw-ok{ font-size:14px; color:#5ff0a0; text-shadow:0 2px 12px rgba(0,0,0,.8); }
-.sw-err{ font-size:13px; color:#ff8e84; padding:4px 10px; border-radius:10px; background:rgba(6,8,14,.74); text-align:center; max-width:640px; word-break:break-word; }
-.sw-ok{ padding:4px 10px; border-radius:10px; background:rgba(6,8,14,.74); }
-.sw-mirror{ position:absolute; right:18px; top:60px; width:300px; max-width:32vw; border-radius:12px; border:1px solid rgba(255,255,255,.16); box-shadow:0 18px 50px rgba(0,0,0,.55); overflow:hidden; z-index:3; background:#05070d; }
-.sw-mirror img{ display:block; width:100%; }
-@keyframes sw-fade{ from{ opacity:0; transform:translateY(4px) } to{ opacity:1; transform:none } }
+/* conversation drawer on the right */
+.sw-chat{ position:absolute; right:16px; top:64px; bottom:96px; width:372px; max-width:calc(100vw - 32px); z-index:4;
+  display:flex; flex-direction:column; border-radius:20px; overflow:hidden;
+  background:rgba(10,14,24,.66); backdrop-filter:blur(26px) saturate(1.4); -webkit-backdrop-filter:blur(26px);
+  border:1px solid rgba(255,255,255,.1); box-shadow:0 24px 70px rgba(0,0,0,.5); }
+.sw-chat-head{ display:flex; align-items:center; gap:8px; padding:10px 14px; border-bottom:1px solid rgba(255,255,255,.08);
+  font-size:12px; color:rgba(242,245,251,.55); }
+.sw-chat-body{ flex:1; overflow-y:auto; padding:12px 12px 8px; display:flex; flex-direction:column; gap:8px; }
+.sw-chat-body::-webkit-scrollbar{ width:5px } .sw-chat-body::-webkit-scrollbar-thumb{ background:rgba(255,255,255,.18); border-radius:3px }
+.sw-msg{ max-width:88%; padding:8px 12px; border-radius:16px; font-size:13px; line-height:1.5; word-break:break-word;
+  animation:sw-pop .2s ease both; }
+@keyframes sw-pop{ from{ opacity:0; transform:translateY(6px) scale(.98) } to{ opacity:1; transform:none } }
+.sw-msg.user{ align-self:flex-end; background:linear-gradient(135deg,#4f9dff,#6a6bff); color:#fff;
+  border-bottom-right-radius:6px; box-shadow:0 6px 18px rgba(79,157,255,.3); }
+.sw-msg.bot{ align-self:flex-start; background:rgba(255,255,255,.08); border:1px solid rgba(255,255,255,.08);
+  border-bottom-left-radius:6px; color:#f2f5fb; }
+.sw-msg.act{ align-self:flex-start; max-width:100%; padding:2px 10px; font-family:Consolas,'SF Mono',monospace;
+  font-size:11px; color:rgba(242,245,251,.55); }
+.sw-msg.ok{ align-self:flex-start; padding:4px 10px; font-size:12.5px; color:#5ff0a0; }
+.sw-msg.err{ align-self:flex-start; padding:6px 10px; font-size:12px; color:#ff8e84; background:rgba(255,90,77,.1);
+  border:1px solid rgba(255,90,77,.25); }
+.sw-msg.sys{ align-self:center; font-size:11.5px; color:rgba(242,245,251,.42); padding:2px 8px; }
+.sw-empty{ margin:auto; display:flex; flex-direction:column; align-items:center; gap:12px; text-align:center; padding:16px 8px; }
+.sw-empty .orb{ width:64px; height:64px; border-radius:50%;
+  background: radial-gradient(circle at 34% 28%, #f2fbff 0%, #9fd8ff 22%, #4f9dff 55%, #2f63e8 82%, #1b3fb8 100%);
+  box-shadow:0 0 44px rgba(79,157,255,.5); animation:sw-breathe 2.6s ease-in-out infinite; }
+.sw-empty .t1{ font-size:15px; font-weight:600; }
+.sw-empty .t2{ font-size:12px; color:rgba(242,245,251,.5); line-height:1.5; }
+.sw-empty .ex{ display:flex; flex-direction:column; gap:6px; width:100%; }
+.sw-empty .ex button{ padding:7px 11px; border-radius:12px; border:1px solid rgba(255,255,255,.12); background:rgba(255,255,255,.05);
+  color:rgba(242,245,251,.82); font:inherit; font-size:12px; cursor:pointer; text-align:left; }
+.sw-empty .ex button:hover{ background:rgba(255,255,255,.12); color:#fff; }
+.sw-typing{ align-self:flex-start; display:flex; gap:4px; padding:9px 12px; border-radius:16px; border-bottom-left-radius:6px;
+  background:rgba(255,255,255,.08); }
+.sw-typing i{ width:6px; height:6px; border-radius:50%; background:rgba(242,245,251,.7); animation:sw-typing 1.1s ease-in-out infinite; }
+.sw-typing i:nth-child(2){ animation-delay:.15s } .sw-typing i:nth-child(3){ animation-delay:.3s }
+@keyframes sw-typing{ 0%,60%,100%{ opacity:.25; transform:translateY(0) } 30%{ opacity:1; transform:translateY(-2px) } }
 
-.sw-pill{ position:absolute; left:50%; bottom:28px; transform:translateX(-50%); display:flex; align-items:center; gap:6px;
-  width:min(560px, calc(100vw - 40px)); padding:7px; border-radius:34px; z-index:4;
-  background:rgba(22,26,36,.72); backdrop-filter:blur(26px) saturate(1.5); -webkit-backdrop-filter:blur(26px) saturate(1.5);
+.sw-pill{ position:absolute; left:50%; bottom:24px; transform:translateX(-50%); display:flex; align-items:center; gap:6px;
+  width:min(620px, calc(100vw - 40px)); padding:7px; border-radius:34px; z-index:6;
+  background:rgba(16,20,30,.78); backdrop-filter:blur(26px) saturate(1.5); -webkit-backdrop-filter:blur(26px);
   border:1px solid rgba(255,255,255,.14); box-shadow:0 20px 60px rgba(0,0,0,.55); }
 .sw-pill input{ flex:1; min-width:0; height:38px; padding:0 12px; border-radius:19px; border:1px solid transparent; outline:none;
   background:transparent; color:#f2f5fb; font:inherit; font-size:14px; }
@@ -94,25 +117,18 @@ window.__ModuleLoader__.load({
 .sw-ic.send{ border:none; color:#fff; background:linear-gradient(135deg,#4f9dff,#6a6bff); box-shadow:0 4px 16px rgba(79,157,255,.5); }
 
 .sw-confirm{ position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); width:min(420px, calc(100vw - 40px));
-  background:rgba(24,22,14,.86); border:1px solid rgba(224,138,0,.55); border-radius:16px; padding:14px 16px; z-index:5;
-  display:flex; flex-direction:column; gap:10px; box-shadow:0 24px 70px rgba(0,0,0,.6); animation:sw-fade .18s ease both; }
+  background:rgba(24,22,14,.9); border:1px solid rgba(224,138,0,.55); border-radius:16px; padding:14px 16px; z-index:7;
+  display:flex; flex-direction:column; gap:10px; box-shadow:0 24px 70px rgba(0,0,0,.6); animation:sw-pop .18s ease both; }
 .sw-confirm .t{ font-size:13.5px; color:#ffc266; line-height:1.45; }
 .sw-confirm .row{ display:flex; gap:8px; }
 .sw-btn{ flex:1; padding:8px 0; border-radius:10px; border:1px solid rgba(255,255,255,.18); background:transparent; color:#f2f5fb;
   font:inherit; font-size:13px; cursor:pointer; }
 .sw-btn.go{ border:none; background:#18b26b; color:#04140b; font-weight:650; }
-
-.sw-start{ position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); display:flex; flex-direction:column; align-items:center; gap:14px; z-index:3; padding:26px 30px; border-radius:22px; background:rgba(8,11,18,.74); backdrop-filter:blur(22px) saturate(1.3); border:1px solid rgba(255,255,255,.1); box-shadow:0 30px 80px rgba(0,0,0,.45); pointer-events:auto; }
-.sw-start .big{ width:86px; height:86px; border-radius:50%;
-  background: radial-gradient(circle at 34% 28%, #f2fbff 0%, #9fd8ff 22%, #4f9dff 55%, #2f63e8 82%, #1b3fb8 100%);
-  box-shadow:0 0 60px rgba(79,157,255,.55), inset 0 -8px 18px rgba(10,30,90,.35); animation:sw-breathe 2.4s ease-in-out infinite; }
-.sw-start .t1{ font-size:19px; font-weight:600; letter-spacing:.01em; }
-.sw-start .t2{ font-size:12.5px; color:rgba(242,245,251,.55); }
-.sw-ex{ display:flex; flex-wrap:wrap; gap:8px; justify-content:center; max-width:520px; }
-.sw-ex button{ padding:7px 13px; border-radius:20px; border:1px solid rgba(255,255,255,.16); background:rgba(255,255,255,.06);
-  color:rgba(242,245,251,.8); font:inherit; font-size:12.5px; cursor:pointer; }
-.sw-ex button:hover{ background:rgba(255,255,255,.14); color:#fff; }
-@media (prefers-reduced-motion: reduce){ .sw-orb, .sw-core, .sw-start .big, .sw-ic.rec { animation:none !important; } }
+.sw-caption{ position:absolute; left:50%; bottom:96px; transform:translateX(-50%); max-width:min(620px, calc(100vw - 40px));
+  padding:6px 14px; border-radius:14px; background:rgba(6,8,14,.72); backdrop-filter:blur(12px); font-size:14px; z-index:4;
+  pointer-events:none; animation:sw-fade .2s ease both; }
+@keyframes sw-fade{ from{ opacity:0; transform:translateY(4px) } to{ opacity:1; transform:none } }
+@media (prefers-reduced-motion: reduce){ .sw-orb, .sw-core, .sw-empty .orb, .sw-ic.rec, .sw-msg { animation:none !important; } }
 `;
 
     const STATUS = {
@@ -169,7 +185,6 @@ window.__ModuleLoader__.load({
 
     function SwoopOverlay() {
       const [mode, setMode] = useState(false);
-      const [mirror, setMirror] = useState(false);
       const [snap, setSnap] = useState(null);
       const [say, setSay] = useState('');
       const [confirmReq, setConfirmReq] = useState(null);
@@ -178,7 +193,7 @@ window.__ModuleLoader__.load({
       const [done, setDone] = useState('');
       const [input, setInput] = useState('');
       const [tick, setTick] = useState(0);
-      const [feed, setFeed] = useState([]);
+      const [conv, setConv] = useState([]);
       const [recording, setRecording] = useState(false);
       const [recSecs, setRecSecs] = useState(0);
       const [pos, setPos] = useState(function () {
@@ -188,12 +203,14 @@ window.__ModuleLoader__.load({
       const dragRef = useRef(null);
       const lastEsc = useRef(0);
       const recRef = useRef(null);
-      const logEnd = useRef(null);
+      const chatEnd = useRef(null);
       const modeRef = useRef(false);
       modeRef.current = mode;
+      const seq = useRef(0);
 
-      function pushFeed(kind, text) {
-        setFeed(function (f) { return f.concat([{ kind: kind, text: text, at: Date.now() }]).slice(-40); });
+      function addMsg(role, text) {
+        const id = ++seq.current;
+        setConv(function (c) { return c.concat([{ id: id, role: role, text: text }]).slice(-80); });
       }
 
       useEffect(function () {
@@ -205,16 +222,15 @@ window.__ModuleLoader__.load({
           try { ev = JSON.parse(e.data); } catch (err) { return; }
           if (ev.snapshot) setSnap(ev.snapshot);
           if (ev.type === 'state') setSnap(function (s) { return s ? Object.assign({}, s, { status: ev.state, task: ev.task || s.task }) : s; });
-          if (ev.type === 'assistant' && ev.say) { setSay(ev.say); pushFeed('say', ev.say); }
-          if (ev.type === 'action' && ev.action) pushFeed('act', actionLine(ev.action));
+          if (ev.type === 'assistant' && ev.say) { setSay(ev.say); addMsg('bot', ev.say); }
+          if (ev.type === 'action' && ev.action) addMsg('act', actionLine(ev.action));
           if (ev.type === 'confirm-request') setConfirmReq({ text: ev.confirm });
-          if (ev.type === 'ask') setAsk(ev.question || '');
-          if (ev.type === 'done') { setDone(ev.summary || '完成'); setConfirmReq(null); pushFeed('done', ev.summary || '完成'); }
-          if (ev.type === 'error') { setError(ev.error || 'error'); pushFeed('err', ev.error || 'error'); }
+          if (ev.type === 'ask') { setAsk(ev.question || ''); addMsg('bot', ev.question || ''); }
+          if (ev.type === 'done') { setDone(ev.summary || '完成'); setConfirmReq(null); addMsg('ok', '✓ ' + (ev.summary || '完成')); }
+          if (ev.type === 'error') { setError(ev.error || 'error'); addMsg('err', ev.error || 'error'); }
           if (ev.type === 'confirm') setConfirmReq(null);
-          if (ev.type === 'stop') { setSay(''); setAsk(null); setConfirmReq(null); }
-          if (ev.type === 'declined') setSay('已取消该动作');
-          if (ev.type === 'task') { setDone(''); setFeed([]); setError(''); }
+          if (ev.type === 'stop') { setSay(''); setAsk(null); setConfirmReq(null); addMsg('sys', '已停止'); }
+          if (ev.type === 'declined') addMsg('sys', '已取消该动作');
         };
         return function () { alive = false; es.close(); };
       }, []);
@@ -250,8 +266,8 @@ window.__ModuleLoader__.load({
       }, [snap]);
 
       useEffect(function () {
-        if (logEnd.current) logEnd.current.scrollTop = logEnd.current.scrollHeight;
-      }, [feed]);
+        if (chatEnd.current) chatEnd.current.scrollTop = chatEnd.current.scrollHeight;
+      }, [conv]);
 
       useEffect(function () {
         if (!recording) return undefined;
@@ -284,7 +300,8 @@ window.__ModuleLoader__.load({
       const sendText = useCallback(function (text0) {
         const text = String(text0 == null ? input : text0).trim();
         if (!text) return;
-        setInput(''); setConfirmReq(null); setAsk(null);
+        setInput(''); setConfirmReq(null); setAsk(null); setError(''); setDone('');
+        addMsg('user', text);
         post('command', { text: text });
       }, [input]);
 
@@ -301,7 +318,7 @@ window.__ModuleLoader__.load({
           recRef.current = { stream: stream, ac: ac, src: src, proc: proc, chunks: chunks, rate: ac.sampleRate };
           setRecording(true); setError('');
         } catch (err) {
-          setError('无法使用麦克风：' + (err && err.message ? err.message : err));
+          addMsg('err', '无法使用麦克风：' + (err && err.message ? err.message : err));
         }
       }, []);
 
@@ -315,8 +332,8 @@ window.__ModuleLoader__.load({
         const wav = encodeWav(r.chunks, r.rate);
         const j = await post('voice', { wav: bytesToBase64(wav), language: 'auto' });
         if (j && j.ok && j.text) { sendText(j.text); }
-        else if (j && j.ok) setError('没听清，再说一次');
-        else setError((j && j.error) || '语音识别失败');
+        else if (j && j.ok) addMsg('sys', '没听清，再说一次');
+        else addMsg('err', (j && j.error) || '语音识别失败');
       }, [sendText]);
 
       const status = snap ? snap.status : 'idle';
@@ -343,20 +360,26 @@ window.__ModuleLoader__.load({
 
       const examples = ['把刚才那段总结成三条要点', '帮我打开浏览器搜索 明天吉隆坡天气', '在这页里找到“保存”并点它'];
 
-      const hasWork = active || feed.length || error || done || ask || confirmReq;
-
-      const caption = !hasWork ? null : h('div', { className: 'sw-caption' },
-        h('div', { className: 'sw-log', ref: logEnd },
-          feed.map(function (it, i) {
-            if (it.kind === 'say') return h('div', { key: i, className: 'sw-say' }, '“' + it.text + '”');
-            if (it.kind === 'act') return h('div', { key: i, className: 'sw-act' }, '▸ ' + it.text);
-            if (it.kind === 'done') return h('div', { key: i, className: 'sw-ok' }, '✓ ' + it.text);
-            return h('div', { key: i, className: 'sw-err' }, it.text);
-          })
+      const chat = h('div', { className: 'sw-chat' },
+        h('div', { className: 'sw-chat-head' },
+          h('span', '对话'), h('span', { style: { flex: 1 } }),
+          h('span', { style: { color: 'rgba(242,245,251,.38)' } }, 'Swoop × 你')
         ),
-        (!feed.length && say) ? h('div', { className: 'sw-say' }, '“' + say + '”') : null,
-        done ? h('div', { className: 'sw-ok' }, '✓ ' + done) : null,
-        error ? h('div', { className: 'sw-err' }, error) : null
+        h('div', { className: 'sw-chat-body', ref: chatEnd },
+          conv.length === 0 ? h('div', { className: 'sw-empty' },
+            h('div', { className: 'orb' }),
+            h('div', { className: 't1' }, '说句话，它就在你的电脑上动手'),
+            h('div', { className: 't2' }, '看得到屏幕 · 动得了鼠标键盘 · 危险动作先问你'),
+            h('div', { className: 'ex' }, examples.map(function (ex) {
+              return h('button', { key: ex, type: 'button', onClick: function () { sendText(ex); } }, ex);
+            }))
+          ) : conv.map(function (m) {
+            const cls = 'sw-msg ' + (m.role === 'user' ? 'user' : m.role === 'bot' ? 'bot' : m.role === 'act' ? 'act' : m.role === 'ok' ? 'ok' : m.role === 'err' ? 'err' : 'sys');
+            return h('div', { key: m.id, className: cls }, m.text);
+          }),
+          (active && !confirmReq && (status === 'thinking' || status === 'acting')) ? h('div', { className: 'sw-typing' }, h('i'), h('i'), h('i')) : null,
+          ask ? h('div', { className: 'sw-msg sys', style: { color: '#ffc266' } }, '需要你：' + ask) : null
+        )
       );
 
       const pill = h('div', { className: 'sw-pill' },
@@ -378,15 +401,6 @@ window.__ModuleLoader__.load({
         h('button', { type: 'button', className: 'sw-ic', title: '停止 (Esc Esc)', onClick: function () { post('stop'); } }, '停')
       );
 
-      const starter = !hasWork ? h('div', { className: 'sw-start' },
-        h('div', { className: 'big' }),
-        h('div', { className: 't1' }, 'Swoop Mode'),
-        h('div', { className: 't2' }, '说句话，或者打一行字 —— 它会在你的电脑上照做'),
-        h('div', { className: 'sw-ex' }, examples.map(function (ex) {
-          return h('button', { key: ex, type: 'button', onClick: function () { sendText(ex); } }, ex);
-        }))
-      ) : null;
-
       const confirmCard = confirmReq ? h('div', { className: 'sw-confirm' },
         h('div', { className: 't' }, '下一步要执行：' + confirmReq.text),
         h('div', { className: 'row' },
@@ -397,19 +411,21 @@ window.__ModuleLoader__.load({
 
       return h('div', { className: 'sw-mode' },
         h('style', null, CSS),
+        h('img', {
+          className: 'sw-stage', alt: '', src: API + 'frame?t=' + tick,
+          onError: function (e) { e.currentTarget.style.opacity = 0.25; },
+          onLoad: function (e) { e.currentTarget.style.opacity = 1; },
+        }),
         h('div', { className: 'sw-top' },
           h('span', { className: 'sw-orb-sm' }),
           h('span', { className: 'sw-name' }, 'Swoop Mode'),
           h('span', { className: 'sw-chip' }, h('span', { className: 'sw-dot', style: { background: stInfo.color } }), stInfo.label),
           (snap && snap.model) ? h('span', { className: 'sw-tag' }, snap.model) : null,
-          h('span', { style: { flex: 1 } }),
-          h('button', { type: 'button', className: 'sw-exit', onClick: function () { setMirror(function (m) { return !m; }); }, title: '实时屏幕预览' }, mirror ? '关闭预览' : '预览'),
-          h('button', { type: 'button', className: 'sw-exit', style: { marginLeft: 0 }, onClick: function () { setMode(false); }, title: 'Esc 退出' }, '退出'), 
+          h('button', { type: 'button', className: 'sw-exit', onClick: function () { setMode(false); }, title: 'Esc 退出' }, '退出')
         ),
-        mirror ? h('div', { className: 'sw-mirror' }, h('img', { alt: '', src: API + 'frame?t=' + tick })) : null,
-        starter,
+        chat,
         confirmCard,
-        caption,
+        (say && !active) ? h('div', { className: 'sw-caption' }, say) : null,
         pill
       );
     }

@@ -100,7 +100,17 @@ export function registerRoutes(ctx, engine, helpers) {
       let language = typeof body.language === 'string' && body.language ? body.language : undefined;
       if (language === 'auto') language = undefined;
       const spec = stt.resolve({ audio: new Uint8Array(audio), language });
-      const transcript = await stt.transcribe(spec, AbortSignal.timeout(60000));
+      let transcript = null, lastErr = null;
+      for (let i = 0; i < 3 && !transcript; i++) {
+        try { transcript = await stt.transcribe(spec, AbortSignal.timeout(60000)); }
+        catch (e) {
+          lastErr = e;
+          const m = String(e?.message || e);
+          if (!/ENOTFOUND|fetch failed|EAI_AGAIN|ECONNRESET|network|timeout/i.test(m)) throw e;
+          await new Promise((r) => setTimeout(r, 500 * (i + 1)));
+        }
+      }
+      if (!transcript) throw lastErr;
       json(res, 200, { ok: true, text: transcript.text, audioSeconds: transcript.audioSeconds, inferenceSeconds: transcript.inferenceSeconds, providers: (snapshot?.providers || []).map((p) => ({ id: p.id, name: p.name, location: p.location })) });
     } catch (err) {
       json(res, 500, { ok: false, error: String(err?.message || err) });
