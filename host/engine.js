@@ -7,10 +7,37 @@ import path from 'node:path';
 const DEBUG_LOG = path.join(path.dirname(fileURLToPath(import.meta.url)), 'swoop-debug.log');
 function dbg(obj) { try { appendFileSync(DEBUG_LOG, JSON.stringify({ t: new Date().toISOString(), ...obj }) + '\n'); } catch {} }
 
-const MAX_STEPS = 24;
-const MAX_SCREENSHOT_WIDTH = 1100;
-const MAX_TASK_MS = 120000;
-const MAX_TOKENS_PER_STEP = 140;
+// Settings are optional: the engine still runs on defaults when host/settings.js is absent or broken.
+let _getSettings = null;
+try {
+  const m = await import('./settings.js');
+  if (m && typeof m.getSettings === 'function') _getSettings = m.getSettings;
+} catch {}
+
+/** Current settings; `override` is an optional per-engine test seam. Missing/throwing settings → {}. */
+function cfg(override) {
+  try {
+    const fn = typeof override === 'function' ? override : _getSettings;
+    return (fn && fn()) || {};
+  } catch { return {}; }
+}
+
+const DEFAULTS = {
+  maxTokensPerStep: 140, maxSteps: 24, taskTimeoutSec: 120, screenshotWidth: 1100,
+  screenshotQuality: 60, gridOverlay: true, noChangeStopSteps: 4, sameActionStopCount: 3,
+};
+const EFFORTS = ['low', 'medium', 'high'];
+
+function numIn(v, def, min, max) {
+  return typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max ? v : def;
+}
+function intIn(v, def, min, max) {
+  return typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max ? Math.floor(v) : def;
+}
+function blockedList(v) {
+  const arr = Array.isArray(v) ? v : (typeof v === 'string' ? v.split(/[,，\n]/) : []);
+  return arr.filter((s) => typeof s === 'string' && s.trim()).map((s) => s.trim());
+}
 const SETTLE_ACTIONS = new Set(['click', 'type', 'key', 'scroll', 'drag', 'paste']);
 const SETTLE_MAX_MS = 900;
 const SETTLE_INTERVAL_MS = 120;
@@ -27,7 +54,7 @@ function pickDefaultModel(ctx) {
   return null;
 }
 
-function buildSystem(info, task, note) {
+function buildSystem(info, task, note, memory) {
   const { width, height, screenWidth, screenHeight } = info;
   return [
     'You are Swoop inside DeepSeek Harness: you watch the user\'s screen and act on it.',
@@ -66,7 +93,7 @@ function buildSystem(info, task, note) {
     'Controls can toggle: the Windows taskbar clock OPENS the calendar on one click and CLOSES it on the next. Click once, look at the screenshot; if the thing the user asked for is visible, reply {"action":"done"} at once.',
     'Swoop\'s own UI is drawn on top of what you see: the top bar, the centre orb, the bottom pill, the right-hand chat drawer. Ignore it and never click it — your target is the app underneath.',
     'The user\'s task: ' + task,
-  ].join('\n') + (note ? '\n\n' + note : '');
+  ].join('\n') + (note ? '\n\n' + note : '') + (memory ? '\n' + memory : '');
 }
 
 export function extractJson(text) {
@@ -144,12 +171,14 @@ function shotHash(shot) {
   return createHash('sha1').update(shot.data).digest('hex');
 }
 
-export function createEngine({ ctx, bridge, log }) {
+export function createEngine({ ctx, bridge, log, settings }) {
   const listeners = new Set();
   let status = 'idle'; // idle | thinking | acting | confirming | error
   let task = null;
   let steps = 0;
   let lastError = null;
+  let lastStats = null;      // { steps, elapsedMs, modelMs, actionCount } of the last finished task
+  const recentDone = [];     // last 5 completed tasks: { task, summary, at }
   let say = '';
   let lastAction = null;
   let summary = null;
@@ -173,22 +202,47 @@ export function createEngine({ ctx, bridge, log }) {
       model: currentModelLabel(),
       capabilities: info,
       latestShotAt: latestShot?.at || null,
+      stats: lastStats,
     };
   }
 
   function currentModelLabel() {
-    const sel = pickDefaultModel(ctx);
+    const sel = modelSelection();
     return sel ? `${sel.provider}/${sel.model}` : null;
   }
 
-  let modelCache = null;
   function modelSelection() {
-    const sel = pickDefaultModel(ctx);
-    if (!sel) return null;
-    if (!modelCache || modelCache.provider !== sel.provider || modelCache.model !== sel.model) {
-      modelCache = sel;
+    const c = cfg(settings);
+    const fallback = pickDefaultModel(ctx);
+    const effort = EFFORTS.includes(c.reasoningEffort) ? c.reasoningEffort : undefined;
+    let sel = fallback;
+    if (c.modelMode === 'custom' && typeof c.provider === 'string' && c.provider.trim() && typeof c.model === 'string' && c.model.trim()) {
+      sel = { provider: c.provider.trim(), model: c.model.trim(), reasoningEffort: effort || fallback?.reasoningEffort };
+    } else if (fallback) {
+      sel = { ...fallback };
     }
+    if (!sel) return null;
+    if (effort) sel = { ...sel, reasoningEffort: effort };
     return sel;
+  }
+
+  function recentMemoryLine() {
+    if (!recentDone.length) return '';
+    const items = recentDone.map((r) => `${r.task} → ${r.summary}`.replace(/\s+/g, ' ').trim());
+    return ('Recent completed tasks: ' + items.join(' | ')).slice(0, 200);
+  }
+
+  /** Best-effort foreground window probe; unsupported bridges or errors never block the task. */
+  async function foregroundInfo() {
+    if (!bridge || typeof bridge.request !== 'function') return null;
+    try {
+      if (!bridge.proc && typeof bridge.start === 'function') {
+        const ready = await bridge.start();
+        if (ready) info = { ...(info || {}), ...ready };
+      }
+      const r = await bridge.request('foreground', {});
+      return r && r.ok !== false ? r : null;
+    } catch { return null; }
   }
 
   async function detectModelInfo(sel) {
@@ -210,7 +264,11 @@ export function createEngine({ ctx, bridge, log }) {
       const ready = await bridge.start();
       if (ready) info = { ...(info || {}), ...ready };
     }
-    const shot = await bridge.capture({ maxWidth: opts.maxWidth || MAX_SCREENSHOT_WIDTH, quality: opts.quality || 60, grid: Boolean(opts.grid) });
+    const c = cfg(settings);
+    const maxWidth = opts.maxWidth || intIn(c.screenshotWidth, DEFAULTS.screenshotWidth, 1, 20000);
+    const quality = opts.quality || intIn(c.screenshotQuality, DEFAULTS.screenshotQuality, 1, 100);
+    const grid = opts.grid != null ? Boolean(opts.grid) : (typeof c.gridOverlay === 'boolean' ? c.gridOverlay : DEFAULTS.gridOverlay);
+    const shot = await bridge.capture({ maxWidth, quality, grid });
     latestShot = shot;
     return shot;
   }
@@ -225,7 +283,7 @@ export function createEngine({ ctx, bridge, log }) {
       await sleep(Math.min(SETTLE_INTERVAL_MS, left), signal);
       if (signal.aborted) break;
       let s;
-      try { s = await capture({ grid: true }); } catch { break; }
+      try { s = await capture(); } catch { break; }
       hash = shotHash(s);
       if (hash !== beforeHash) return { changed: true, hash };
     }
@@ -291,13 +349,15 @@ export function createEngine({ ctx, bridge, log }) {
     }
   }
 
-  async function callModel(sel, systemText, shot, signal) {
+  async function callModel(sel, systemText, shot, signal, maxTokens = DEFAULTS.maxTokensPerStep) {
     const llm = ctx.get('llm');
     const attachments = ctx.get('attachments');
     if (!llm) throw new Error('llm service unavailable');
     if (!attachments) throw new Error('attachments service unavailable');
     const imageRef = await attachments.saveImage({ data: shot.data, mediaType: 'image/jpeg', name: 'swoop-screen.jpg' });
-    const prepared = await llm.prepareCall({ provider: sel.provider, model: sel.model, maxTokens: MAX_TOKENS_PER_STEP }, signal);
+    const params = { provider: sel.provider, model: sel.model, maxTokens };
+    if (sel.reasoningEffort) params.reasoningEffort = sel.reasoningEffort;
+    const prepared = await llm.prepareCall(params, signal);
     const messages = [
       {
         role: 'user',
@@ -341,32 +401,56 @@ export function createEngine({ ctx, bridge, log }) {
   }
 
   async function run() {
-    const sel = modelSelection();
-    if (!sel) { status = 'error'; lastError = '未找到默认模型（agentDefaultModel 为空）'; emit('error', { error: lastError }); return; }
-    const mi = await detectModelInfo(sel);
-    if (!mi.ok) {
-      status = 'error';
-      lastError = mi.error || `当前默认模型 ${sel.provider}/${sel.model} 不支持图片输入（modalities: ${(mi.modalities || []).join(',') || '未知'}），请到模型设置里换一个支持视觉的模型。`;
-      emit('error', { error: lastError });
-      return;
-    }
-    abortCtrl = new AbortController();
-    const signal = abortCtrl.signal;
-    status = 'thinking';
+    const tTaskStart = Date.now();
     steps = 0;
     lastError = null;
     summary = null;
     say = '';
     lastAction = null;
+    const st = { steps: 0, elapsedMs: 0, modelMs: 0, actionCount: 0 };
+    const statsNow = () => ({ ...st, steps, elapsedMs: Math.max(0, Date.now() - tTaskStart) });
+    const fail = (msg) => {
+      lastError = msg;
+      status = 'error';
+      lastStats = statsNow();
+      emit('error', { error: lastError, stats: lastStats });
+    };
+    const sel0 = modelSelection();
+    if (!sel0) { fail('未找到默认模型（agentDefaultModel 为空）'); return; }
+    const mi = await detectModelInfo(sel0);
+    if (!mi.ok) {
+      fail(mi.error || `当前默认模型 ${sel0.provider}/${sel0.model} 不支持图片输入（modalities: ${(mi.modalities || []).join(',') || '未知'}），请到模型设置里换一个支持视觉的模型。`);
+      return;
+    }
+    abortCtrl = new AbortController();
+    const signal = abortCtrl.signal;
+    status = 'thinking';
     emit('state', { state: status, task });
 
     try {
       let prevHash = ''; let unchanged = 0; let lastActKey = ''; let sameAct = 0;
       let lastSettleUnchanged = false;
-      const tTaskStart = Date.now();
-      while (!signal.aborted && steps < MAX_STEPS) {
-        if (Date.now() - tTaskStart > MAX_TASK_MS) { lastError = '任务超时（' + Math.round((Date.now() - tTaskStart) / 1000) + 's），已停止'; emit('error', { error: lastError }); break; }
+      let maxSteps = DEFAULTS.maxSteps;
+      while (!signal.aborted) {
+        const c = cfg(settings); // re-read every step so settings changes apply live
+        maxSteps = intIn(c.maxSteps, DEFAULTS.maxSteps, 1, 10000);
+        if (steps >= maxSteps) break;
+        const timeoutMs = numIn(c.taskTimeoutSec, DEFAULTS.taskTimeoutSec, 0.001, 86400) * 1000;
+        if (Date.now() - tTaskStart > timeoutMs) { fail('任务超时（' + Math.round((Date.now() - tTaskStart) / 1000) + 's），已停止'); break; }
+        // Sensitive-window guard: never ask the model about a blacklisted app; a failed probe is ignored.
+        const blocked = blockedList(c.blockedApps);
+        if (blocked.length) {
+          const fg = await foregroundInfo();
+          if (fg) {
+            const hay = ((typeof fg.title === 'string' ? fg.title : '') + '\n' + (typeof fg.app === 'string' ? fg.app : '')).toLowerCase();
+            if (blocked.some((b) => hay.includes(b.toLowerCase()))) {
+              fail('当前窗口在黑名单中，已停止');
+              break;
+            }
+          }
+        }
         steps++;
+        st.steps = steps;
         if (pending.length) {
           const next = pending.shift();
           task = next;
@@ -374,14 +458,14 @@ export function createEngine({ ctx, bridge, log }) {
         }
         emit('state', { state: 'thinking', step: steps });
         const tCap0 = Date.now();
-        let shot = await capture({ grid: true });
+        let shot = await capture();
         let hash = shotHash(shot);
         // The last action's settle wait saw no change and the frame is still identical: give the UI up to 2 short re-captures before asking the model.
         if (steps > 1 && hash === prevHash && lastSettleUnchanged) {
           for (let i = 0; i < STALE_RECAP_TRIES && !signal.aborted; i++) {
             await sleep(STALE_RECAP_DELAY_MS, signal);
             if (signal.aborted) break;
-            const s = await capture({ grid: true });
+            const s = await capture();
             const h = shotHash(s);
             if (h !== hash) { shot = s; hash = h; break; }
           }
@@ -391,25 +475,33 @@ export function createEngine({ ctx, bridge, log }) {
         const tCap = Date.now() - tCap0;
         if (steps > 1 && hash === prevHash) unchanged++; else unchanged = 0;
         prevHash = hash;
-        if (unchanged >= 4) {
-          lastError = '画面连续 4 步没有变化，已停止（可能被遮挡或点不中）';
-          emit('error', { error: lastError });
+        const noChangeStop = intIn(c.noChangeStopSteps, DEFAULTS.noChangeStopSteps, 1, 1000);
+        if (unchanged >= noChangeStop) {
+          fail('画面连续 ' + noChangeStop + ' 步没有变化，已停止（可能被遮挡或点不中）');
           break;
         }
+        const sameActionStop = intIn(c.sameActionStopCount, DEFAULTS.sameActionStopCount, 1, 1000);
         const noteParts = [];
         if (unchanged >= 1) noteParts.push('Note: the screenshot has not changed since your last action. Do not repeat the same click. Pick a different target or a different approach (keyboard, scrolling, focus). If you cannot progress, use "ask".');
-        noteParts.push('Step ' + steps + '/' + MAX_STEPS + '. If the user\'s request is already satisfied on screen, reply {"action":"done","summary":"..."} NOW and do nothing else. Do not do anything the user did not ask for.');
+        if (unchanged >= 2 || sameAct >= 2) noteParts.push('You appear stuck: recent attempts made no progress or repeated the same action. Do not repeat it — switch to a different strategy (keyboard, scrolling, focus) or use "ask" if you cannot proceed.');
+        noteParts.push('Step ' + steps + '/' + maxSteps + '. If the user\'s request is already satisfied on screen, reply {"action":"done","summary":"..."} NOW and do nothing else. Do not do anything the user did not ask for.');
         const note = noteParts.join('\n');
-        const sys = buildSystem({ width: shot.width, height: shot.height, screenWidth: shot.screenWidth, screenHeight: shot.screenHeight }, task || '', note);
+        const memory = c.memoryEnabled !== false ? recentMemoryLine() : '';
+        const sys = buildSystem({ width: shot.width, height: shot.height, screenWidth: shot.screenWidth, screenHeight: shot.screenHeight }, task || '', note, memory);
+        const sel = modelSelection() || sel0;
+        const maxTokens = intIn(c.maxTokensPerStep, DEFAULTS.maxTokensPerStep, 1, 100000);
+        const confirmMode = c.confirmMode === 'all' || c.confirmMode === 'never' ? c.confirmMode : 'risky';
         let result;
         const tMod0 = Date.now();
         try {
-          result = await callModel(sel, sys, shot, signal);
+          result = await callModel(sel, sys, shot, signal, maxTokens);
         } catch (err) {
+          st.modelMs += Date.now() - tMod0;
           if (signal.aborted) break;
           throw err;
         }
         const tMod = Date.now() - tMod0;
+        st.modelMs += tMod;
         lastModelText = result.text;
         const parsed = extractJson(result.text);
         const actions = normalizeActions(parsed);
@@ -430,8 +522,13 @@ export function createEngine({ ctx, bridge, log }) {
 
           if (action.action === 'done') {
             summary = action.summary || say || 'done';
+            if (c.memoryEnabled !== false) {
+              recentDone.push({ task: task || '', summary, at: Date.now() });
+              if (recentDone.length > 5) recentDone.splice(0, recentDone.length - 5);
+            }
             pending = [];
-            emit('done', { summary });
+            lastStats = statsNow();
+            emit('done', { summary, stats: lastStats });
             stopRun = true;
             break;
           }
@@ -447,22 +544,28 @@ export function createEngine({ ctx, bridge, log }) {
             if (actKey === lastActKey) sameAct++; else sameAct = 0;
             lastActKey = actKey;
             dbg({ step: steps, shot: shot.width + 'x' + shot.height, unchanged, action, raw: String(result.text || '').slice(0, 600), say, tCap, tMod, tAct: 0 });
-            if (sameAct >= 3) {
-              lastError = '同一个动作重复了 3 次，已停止（没有进展）';
-              emit('error', { error: lastError });
+            if (sameAct >= sameActionStop) {
+              fail('同一个动作重复了 ' + sameActionStop + ' 次，已停止（没有进展）');
               stopRun = true;
               break;
             }
           }
-          if (action.confirm) {
-            emit('confirm-request', { confirm: String(action.confirm), action });
-            const allow = await waitConfirm(String(action.confirm));
+          let confirmText = null;
+          if (confirmMode === 'all' && !['done', 'ask', 'wait'].includes(action.action)) {
+            confirmText = action.confirm ? String(action.confirm) : '执行 ' + action.action;
+          } else if (confirmMode === 'risky' && action.confirm) {
+            confirmText = String(action.confirm);
+          }
+          if (confirmText) {
+            emit('confirm-request', { confirm: confirmText, action });
+            const allow = await waitConfirm(confirmText);
             if (!allow) { emit('declined', {}); break; } // skip the rest of this batch; the model picks the next step
           }
           status = 'acting';
           emit('state', { state: status, step: steps });
           let res;
           const tAct0 = Date.now();
+          st.actionCount++;
           try {
             res = await execute(action, shot, signal);
           } catch (err) {
@@ -486,15 +589,14 @@ export function createEngine({ ctx, bridge, log }) {
         }
         if (stopRun) break;
       }
-      if (steps >= MAX_STEPS) { lastError = '达到单次任务步数上限 (' + MAX_STEPS + ')'; emit('error', { error: lastError }); }
+      if (steps >= maxSteps) { fail('达到单次任务步数上限 (' + maxSteps + ')'); }
     } catch (err) {
       if (!signal.aborted) {
-        lastError = String(err?.message || err);
-        status = 'error';
-        emit('error', { error: lastError });
+        fail(String(err?.message || err));
       }
     } finally {
       abortCtrl = null;
+      lastStats = statsNow();
       if (pending.length) {
         // a newer instruction replaced the running one: start exactly that one next
         task = pending.shift();

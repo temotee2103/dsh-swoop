@@ -61,10 +61,19 @@ export class NativeBridge {
           if (!line) continue;
           let msg;
           try { msg = JSON.parse(line); } catch { continue; }
+          if (!msg || typeof msg !== 'object') continue;
           if (msg.ready && !this.ready) {
             this.ready = msg;
             if (msg.error) this.log('swoop bridge warning: ' + msg.error);
             if (!settled) { settled = true; resolve(); }
+            continue;
+          }
+          if ((msg.id === undefined || msg.id === null) && msg.event) {
+            if (typeof this.onEvent === 'function') {
+              try { this.onEvent(msg); } catch (err) {
+                this.log('swoop bridge event handler error: ' + (err?.message || err));
+              }
+            }
             continue;
           }
           if (msg.id && this.pending.has(msg.id)) {

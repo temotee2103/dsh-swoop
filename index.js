@@ -22,6 +22,9 @@ export function apply(ctx) {
 
   const bridge = new NativeBridge({ log });
   const engine = createEngine({ ctx, bridge, log });
+  if (bridge && typeof bridge === 'object') {
+    bridge.onEvent = (ev) => { if (ev && ev.event === 'emergency' && engine) engine.stop(); };
+  }
 
   // Warm the bridge in the background (best effort) so the first capture is fast.
   void bridge.start().then((ready) => { engine.setInfo(ready); }).catch((err) => {

@@ -30,6 +30,16 @@ it watches your screen, listens to you, and drives the mouse and keyboard for yo
 
 ---
 
+## What's new in v0.12 — settings, smart engine, native extras
+
+- **Settings panel (P0)** — **right-click or double-click the orb** to open **Settings · Swoop** (dark glass sheet inside DSH): General (Enable Swoop, Auto-listen, Speak replies, Memory), Voice (wake word, mic threshold slider 0.008–0.08, end-of-speech silence 600–4000 ms, recognition language), Model (Follow DSH default / Custom provider + model, reasoning effort low/medium/high, max tokens per step), Capture (screenshot width/quality, grid overlay, max steps, task timeout), Interaction (UI language auto/zh/en, reduce motion, orb size 40–96, show status chip). **Save** → `PUT /api/swoop/settings` → `~/.dsh/dsh-swoop-settings.json` (atomic write, survives restarts; invalid values clamped or ignored; unknown keys ignored). `GET /api/swoop/settings` reads; `/status` carries the settings.
+- **The engine reads settings every step**: model override + reasoningEffort, maxTokens, screenshot width/quality/grid, maxSteps, taskTimeoutSec, noChangeStopSteps, sameActionStopCount, `confirmMode` (risky / all / never), `blockedApps` (foreground window title/app substring match → stop before taking a screenshot), `memoryEnabled`. Settings are optional at import (tests use defaults).
+- **Stats** — each task records `{steps, elapsedMs, modelMs, actionCount}`; exposed in `snapshot().stats` and with `done`/`error` events.
+- **Stuck reflection** — after 2 repeated actions or 2 unchanged frames the note tells the model to switch strategy or `ask`.
+- **Memory** — the last 5 completed tasks (task → summary, ≤200 chars) are given to the model as context; can be turned off.
+- **Native extras** — `foreground` op (Windows/macOS/Linux) returns the active window title/app/pid; `monitors` op (Windows) lists displays with signed virtual-screen coordinates; **Windows global emergency hotkey Ctrl+Alt+Esc** (RegisterHotKey thread emits `{event:'emergency'}` → bridge.onEvent → engine.stop()); bridge now dispatches unsolicited event lines.
+- **Tests** — `node --test tests/` → 44 pass.
+
 ## What's new in v0.11
 
 - **Multi-action replies** — one model reply may return `{"actions":[…]} `; the whole batch runs in a single step (no extra model round-trip per click). Single-action replies still work.
@@ -128,6 +138,8 @@ git clone https://github.com/temotee2103/dsh-swoop
 | stop a running task | `Esc` twice, or click the orb to leave |
 | approve an irreversible step | `执行` / `不要` on the confirmation card |
 | nudge it when asked | speak — it says the question aloud (`ask`) and waits |
+| open settings | **right-click or double-click the orb** → Settings sheet → Save |
+| global emergency stop (Windows) | press **Ctrl+Alt+Esc** at any time |
 
 ## How it works
 
@@ -200,6 +212,8 @@ git clone https://github.com/temotee2103/dsh-swoop
 
 ## Limits
 
+- **Settings live in Swoop's own sheet inside DSH** (right-click the orb), persisted on the host — not yet projected into DSH's built-in Settings page. `confirmMode: never` and `enable off` are your responsibility.
+- **Global emergency hotkey is Windows-only** and was verified registered/released (not fired with a real key press). `monitors` is Windows-only; `foreground` on macOS/Linux is mock-tested only.
 - **drag / paste are new (v0.11)**: the bridge code is exercised with pure tests and mocked OS backends only — not yet on a real desktop; treat as beta.
 - **Voice stop-words need a transcript**: while TTS is speaking the mic is paused (echo guard), so saying “停” over a playing reply is usually not captured — press `Esc Esc` or click the orb to stop. English “stop/cancel” are not in the stop-word list yet.
 - **Turn-based, not model-native streaming.** Each step = one screenshot → one model call → one action. On `deepseek-flash` a step takes roughly 1.5–4 s (measured); a task is a handful of steps. This is the structural gap versus Skydive's continuous video/audio stream — see Roadmap.

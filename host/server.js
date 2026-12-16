@@ -1,4 +1,6 @@
 /** Same-origin routes on the DSH web server: /api/swoop/* */
+import { getSettings, updateSettings } from './settings.js';
+
 const PREFIX = '/api/swoop';
 
 function json(res, status, body) {
@@ -42,7 +44,22 @@ export function registerRoutes(ctx, engine, helpers) {
       const snap = engine.snapshot();
       const sel = engine.modelSelection();
       const modelInfo = sel ? await engine.detectModelInfo(sel) : null;
-      json(res, 200, { ok: true, ...snap, platform: process.platform, modelInfo });
+      json(res, 200, { ok: true, ...snap, platform: process.platform, modelInfo, settings: getSettings() });
+    } catch (err) {
+      json(res, 500, { ok: false, error: String(err?.message || err) });
+    }
+  });
+
+  add('exact', `${PREFIX}/settings`, async (req, res) => {
+    if (req.method === 'GET') return json(res, 200, { ok: true, settings: getSettings() });
+    if (req.method !== 'PUT') return json(res, 405, { error: 'method' });
+    const raw = await readBody(req);
+    let body;
+    try { body = JSON.parse(raw); } catch { return json(res, 400, { ok: false, error: 'invalid json' }); }
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return json(res, 400, { ok: false, error: 'object required' });
+    try {
+      const settings = updateSettings(body);
+      json(res, 200, { ok: true, settings });
     } catch (err) {
       json(res, 500, { ok: false, error: String(err?.message || err) });
     }
@@ -77,7 +94,7 @@ export function registerRoutes(ctx, engine, helpers) {
   add('exact', `${PREFIX}/frame`, async (req, res) => {
     if (req.method !== 'GET') return json(res, 405, { error: 'method' });
     try {
-      const shot = await engine.capture({ maxWidth: 1400, quality: 60 });
+      const shot = await engine.capture({ maxWidth: 1400, quality: 60, grid: false });
       res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store', 'Content-Length': shot.data.length });
       res.end(shot.data);
     } catch (err) {

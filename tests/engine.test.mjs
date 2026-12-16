@@ -142,6 +142,8 @@ function harness(opts = {}) {
   const prepareCalls = [];
   const systems = [];
   const callTimes = [];
+  const captureParams = [];
+  const foregroundCalls = [];
   let replyIndex = 0;
   let captureN = 0;
   const replies = opts.replies || ['{"action":"done","summary":"ok"}'];
@@ -175,23 +177,33 @@ function harness(opts = {}) {
   };
   const bridge = {
     proc: { fake: true },
-    capture: async ({ grid } = {}) => {
+    capture: async (params = {}) => {
+      captureParams.push(params);
       captureN++;
+      const { grid } = params;
       const tag = typeof frames === 'function' ? frames(captureN, grid) : 'A';
       return { data: Buffer.from('frame:' + tag), width: 1400, height: 933, screenWidth: 3120, screenHeight: 2080, mime: 'image/jpeg' };
     },
     request: async (op, params) => {
+      if (op === 'foreground') {
+        foregroundCalls.push(params);
+        const fg = opts.foreground;
+        if (typeof fg === 'function') return fg(api);
+        if (fg === 'throw') throw new Error('bridge unsupported: foreground');
+        return fg === undefined ? { ok: false } : fg;
+      }
       requests.push({ op, params });
       requestTimes.push(Date.now());
       if (opts.onRequest) await opts.onRequest(op, params, api);
       return { ok: true };
     },
   };
-  const engine = createEngine({ ctx, bridge, log: () => {} });
+  // Default to an empty settings object so the constants/defaults are deterministic even after host/settings.js lands.
+  const engine = createEngine({ ctx, bridge, log: () => {}, settings: opts.settings || (() => ({})) });
   api.engine = engine;
   engine.subscribe((ev) => events.push(ev));
   return {
-    engine, api, events, requests, requestTimes, prepareCalls, systems, callTimes,
+    engine, api, events, requests, requestTimes, prepareCalls, systems, callTimes, captureParams, foregroundCalls,
     get captures() { return captureN; },
     get modelCalls() { return replyIndex; },
   };
@@ -421,4 +433,391 @@ test('runtime: a new instruction aborts the running task and the pending one run
   await until(() => h.events.some((e) => e.type === 'done' && e.summary === 'second') && h.engine.snapshot().status === 'idle');
   assert.equal(h.events.some((e) => e.type === 'done' && e.summary === 'first'), false);
   assert.equal(h.engine.snapshot().task, '第二个任务');
+});
+
+// ------------------------------------------------------- settings / smart loop
+
+test('smart: settings are re-read per call/step — maxTokens, reasoningEffort, capture options and prompt limit', async () => {
+  const live = {};
+  const h = harness({
+    settings: () => live,
+    replies: [
+      () => { live.maxTokensPerStep = 77; live.reasoningEffort = 'high'; return '{"action":"click","x":10,"y":20}'; },
+      '{"action":"done","summary":"ok"}',
+    ],
+    frames: (n) => 'F' + n,
+  });
+  await h.engine.command('热更新');
+  await until(() => isDone(h));
+  assert.equal(h.prepareCalls.length, 2);
+  assert.equal(h.prepareCalls[0].maxTokens, 140);
+  assert.equal(h.prepareCalls[0].reasoningEffort, 'low');
+  assert.equal(h.prepareCalls[1].maxTokens, 77);
+  assert.equal(h.prepareCalls[1].reasoningEffort, 'high');
+  assert.deepEqual(h.captureParams[0], { maxWidth: 1100, quality: 60, grid: true });
+  assert.ok(h.systems[0].includes('Step 1/24.'));
+  assert.ok(h.systems[1].includes('Step 2/24.'));
+
+  const h2 = harness({
+    settings: () => ({ maxTokensPerStep: 200, screenshotWidth: 900, screenshotQuality: 45, gridOverlay: false, maxSteps: 7 }),
+    replies: ['{"action":"done","summary":"ok"}'],
+  });
+  await h2.engine.command('显式设置');
+  await until(() => isDone(h2));
+  assert.equal(h2.prepareCalls[0].maxTokens, 200);
+  assert.deepEqual(h2.captureParams[0], { maxWidth: 900, quality: 45, grid: false });
+  assert.ok(h2.systems[0].includes('Step 1/7.'));
+});
+
+test('smart: missing, invalid or throwing settings fall back to defaults without breaking the task', async () => {
+  const bad = {
+    maxTokensPerStep: -5, maxSteps: 'many', taskTimeoutSec: 0, screenshotWidth: NaN, screenshotQuality: 500,
+    gridOverlay: 'yes', noChangeStopSteps: 0, sameActionStopCount: null, confirmMode: 'bogus',
+    reasoningEffort: 'turbo', modelMode: 'custom', provider: '', model: '',
+  };
+  const h = harness({
+    settings: () => bad,
+    replies: ['{"action":"click","x":10,"y":20}', '{"action":"done","summary":"ok"}'],
+    frames: (n) => 'F' + n,
+  });
+  await h.engine.command('非法设置');
+  await until(() => isDone(h));
+  assert.equal(h.prepareCalls[0].maxTokens, 140);
+  assert.equal(h.prepareCalls[0].reasoningEffort, 'low');
+  assert.equal(h.prepareCalls[0].provider, 'p');
+  assert.deepEqual(h.captureParams[0], { maxWidth: 1100, quality: 60, grid: true });
+  assert.ok(h.systems[0].includes('Step 1/24.'));
+  assert.equal(h.events.some((e) => e.type === 'confirm-request'), false);
+
+  const h2 = harness({
+    settings: () => { throw new Error('settings broken'); },
+    replies: ['{"action":"done","summary":"ok"}'],
+  });
+  await h2.engine.command('设置抛错');
+  await until(() => isDone(h2));
+  assert.equal(h2.prepareCalls[0].maxTokens, 140);
+  assert.equal(h2.events.find((e) => e.type === 'done').summary, 'ok');
+});
+
+test('smart: custom modelMode overrides provider/model and passes reasoningEffort', async () => {
+  const h = harness({
+    settings: () => ({ modelMode: 'custom', provider: 'q', model: 'n', reasoningEffort: 'medium' }),
+    replies: ['{"action":"done","summary":"ok"}'],
+  });
+  await h.engine.command('指定模型');
+  await until(() => isDone(h));
+  assert.deepEqual(h.engine.modelSelection(), { provider: 'q', model: 'n', reasoningEffort: 'medium' });
+  assert.equal(h.prepareCalls[0].provider, 'q');
+  assert.equal(h.prepareCalls[0].model, 'n');
+  assert.equal(h.prepareCalls[0].reasoningEffort, 'medium');
+  assert.equal(h.prepareCalls[0].maxTokens, 140);
+  assert.equal(h.engine.snapshot().model, 'q/n');
+
+  const h2 = harness({
+    settings: () => ({ modelMode: 'custom', provider: '  ', model: 'n' }),
+    replies: ['{"action":"done","summary":"ok"}'],
+  });
+  await h2.engine.command('不完整自定义');
+  await until(() => isDone(h2));
+  assert.deepEqual(h2.engine.modelSelection(), { provider: 'p', model: 'm', reasoningEffort: 'low' });
+  assert.equal(h2.prepareCalls[0].provider, 'p');
+
+  const h3 = harness({
+    settings: () => ({ modelMode: 'custom', provider: 'q', model: 'n', reasoningEffort: 'ultra' }),
+    replies: ['{"action":"done","summary":"ok"}'],
+  });
+  await h3.engine.command('非法思考强度');
+  await until(() => isDone(h3));
+  assert.equal(h3.prepareCalls[0].reasoningEffort, 'low'); // falls back to the agent default model's original effort
+});
+
+test('smart: reasoningEffort from settings (low/medium/high) is forwarded to prepareCall', async () => {
+  const h = harness({ settings: () => ({ reasoningEffort: 'high' }), replies: ['{"action":"done","summary":"ok"}'] });
+  await h.engine.command('思考强度');
+  await until(() => isDone(h));
+  assert.equal(h.prepareCalls[0].provider, 'p');
+  assert.equal(h.prepareCalls[0].model, 'm');
+  assert.equal(h.prepareCalls[0].reasoningEffort, 'high');
+
+  const h2 = harness({ settings: () => ({ reasoningEffort: 'turbo' }), replies: ['{"action":"done","summary":"ok"}'] });
+  await h2.engine.command('无效强度');
+  await until(() => isDone(h2));
+  assert.equal(h2.prepareCalls[0].reasoningEffort, 'low');
+});
+
+test('smart: confirmMode all gates every action except done/ask/wait and auto-generates confirm text', async () => {
+  const h = harness({
+    settings: () => ({ confirmMode: 'all' }),
+    replies: [
+      '{"actions":[{"action":"hover","x":10,"y":20},{"action":"click","x":10,"y":20,"confirm":"send it"},{"action":"type","text":"hi"},{"action":"ask","question":"done?"}]}',
+      '{"actions":[{"action":"wait","ms":10},{"action":"done","summary":"ok"}]}',
+    ],
+    frames: (n) => 'F' + n,
+  });
+  await h.engine.command('全部确认');
+  await until(() => h.events.filter((e) => e.type === 'confirm-request').length === 1);
+  assert.equal(h.events.filter((e) => e.type === 'confirm-request')[0].confirm, '执行 hover');
+  assert.equal(h.events.filter((e) => e.type === 'confirm-request')[0].action.action, 'hover');
+  assert.equal(h.requests.length, 0);
+  assert.equal(h.engine.resolveConfirm(true), true);
+  await until(() => h.events.filter((e) => e.type === 'confirm-request').length === 2);
+  assert.equal(h.events.filter((e) => e.type === 'confirm-request')[1].confirm, 'send it');
+  assert.deepEqual(h.requests.map((r) => r.op), ['hover']);
+  assert.equal(h.engine.resolveConfirm(true), true);
+  await until(() => h.events.filter((e) => e.type === 'confirm-request').length === 3);
+  assert.equal(h.events.filter((e) => e.type === 'confirm-request')[2].confirm, '执行 type');
+  assert.equal(h.engine.resolveConfirm(true), true);
+  await until(() => h.events.some((e) => e.type === 'ask') && h.engine.snapshot().status === 'idle');
+  assert.deepEqual(h.requests.map((r) => r.op), ['hover', 'click', 'type']);
+  assert.equal(h.events.filter((e) => e.type === 'confirm-request').length, 3); // ask was not gated
+
+  await h.engine.command('等待与完成不确认');
+  await until(() => h.events.some((e) => e.type === 'done') && h.engine.snapshot().status === 'idle');
+  assert.equal(h.events.filter((e) => e.type === 'confirm-request').length, 3); // wait and done were not gated
+  assert.equal(h.events.find((e) => e.type === 'done').summary, 'ok');
+});
+
+test('smart: confirmMode never ignores model confirm; invalid confirmMode falls back to risky', async () => {
+  const h = harness({
+    settings: () => ({ confirmMode: 'never' }),
+    replies: ['{"actions":[{"action":"click","x":10,"y":20,"confirm":"send it"},{"action":"done","summary":"ok"}]}'],
+    frames: (n) => 'F' + n,
+  });
+  await h.engine.command('从不确认');
+  await until(() => isDone(h));
+  assert.equal(h.events.some((e) => e.type === 'confirm-request'), false);
+  assert.deepEqual(h.requests.map((r) => r.op), ['click']);
+  assert.equal(h.events.find((e) => e.type === 'done').summary, 'ok');
+
+  const h2 = harness({
+    settings: () => ({ confirmMode: 'yolo' }),
+    replies: ['{"action":"click","x":10,"y":20,"confirm":"sure?"}', '{"action":"done","summary":"ok"}'],
+    frames: (n) => 'F' + n,
+  });
+  await h2.engine.command('非法确认策略');
+  await until(() => h2.events.some((e) => e.type === 'confirm-request'));
+  assert.equal(h2.events.find((e) => e.type === 'confirm-request').confirm, 'sure?');
+  assert.equal(h2.requests.length, 0);
+  assert.equal(h2.engine.resolveConfirm(true), true);
+  await until(() => isDone(h2));
+  assert.deepEqual(h2.requests.map((r) => r.op), ['click']);
+});
+
+test('smart: blockedApps matching title or app (case-insensitive) stops before capture/model and records stats', async () => {
+  const h = harness({
+    settings: () => ({ blockedApps: ['Bank'] }),
+    foreground: { ok: true, title: 'My BANK - Chrome', app: 'chrome.exe' },
+    replies: ['{"action":"done","summary":"should not run"}'],
+  });
+  await h.engine.command('登录银行');
+  await until(() => h.events.some((e) => e.type === 'error') && h.engine.snapshot().status === 'idle');
+  assert.equal(h.modelCalls, 0);
+  assert.equal(h.captures, 0);
+  assert.equal(h.foregroundCalls.length, 1);
+  assert.deepEqual(h.foregroundCalls[0], {});
+  const err = h.events.find((e) => e.type === 'error');
+  assert.equal(err.error, '当前窗口在黑名单中，已停止');
+  assert.equal(h.engine.snapshot().lastError, '当前窗口在黑名单中，已停止');
+  assert.equal(err.stats.steps, 0);
+  assert.equal(h.engine.snapshot().stats.steps, 0);
+  assert.ok(h.engine.snapshot().stats.elapsedMs >= 0);
+
+  const h2 = harness({
+    settings: () => ({ blockedApps: ['1Password'] }),
+    foreground: { ok: true, title: 'Sign in', app: '1PASSWORD.EXE' },
+    replies: ['{"action":"done","summary":"should not run"}'],
+  });
+  await h2.engine.command('打开密码管理器');
+  await until(() => h2.events.some((e) => e.type === 'error') && h2.engine.snapshot().status === 'idle');
+  assert.equal(h2.modelCalls, 0);
+  assert.equal(h2.events.find((e) => e.type === 'error').error, '当前窗口在黑名单中，已停止');
+
+  const h3 = harness({
+    settings: () => ({ blockedApps: 'Bank, 支付宝' }),
+    foreground: { ok: true, title: '支付宝 - 付款', app: 'chrome.exe' },
+    replies: ['{"action":"done","summary":"should not run"}'],
+  });
+  await h3.engine.command('支付宝');
+  await until(() => h3.events.some((e) => e.type === 'error') && h3.engine.snapshot().status === 'idle');
+  assert.equal(h3.modelCalls, 0);
+});
+
+test('smart: blockedApps probe failure/unsupported is ignored; empty list skips the probe', async () => {
+  const failHarness = harness({
+    settings: () => ({ blockedApps: ['Bank'] }),
+    foreground: { ok: false },
+    replies: ['{"action":"done","summary":"ok"}'],
+  });
+  await failHarness.engine.command('探测失败仍继续-1');
+  await until(() => isDone(failHarness));
+  assert.equal(failHarness.foregroundCalls.length, 1);
+  assert.equal(failHarness.modelCalls, 1);
+  assert.equal(failHarness.events.some((e) => e.type === 'error'), false);
+
+  const throwHarness = harness({
+    settings: () => ({ blockedApps: ['Bank'] }),
+    foreground: 'throw',
+    replies: ['{"action":"done","summary":"ok"}'],
+  });
+  await throwHarness.engine.command('探测抛错仍继续');
+  await until(() => isDone(throwHarness));
+  assert.equal(throwHarness.modelCalls, 1);
+  assert.equal(throwHarness.events.some((e) => e.type === 'error'), false);
+
+  const emptyHarness = harness({
+    settings: () => ({}),
+    foreground: { ok: true, title: 'Bank', app: 'bank.exe' },
+    replies: ['{"action":"done","summary":"ok"}'],
+  });
+  await emptyHarness.engine.command('无黑名单不探测');
+  await until(() => isDone(emptyHarness));
+  assert.equal(emptyHarness.foregroundCalls.length, 0);
+  assert.equal(emptyHarness.modelCalls, 1);
+});
+
+test('smart: completed task summaries appear in the next task system prompt, once, and respect memoryEnabled=false', async () => {
+  const h = harness({ replies: ['{"action":"done","summary":"已打开日历"}', '{"action":"done","summary":"已输入文字"}'] });
+  await h.engine.command('打开日历');
+  await until(() => isDone(h));
+  assert.equal(h.systems[0].includes('Recent completed tasks'), false);
+  await h.engine.command('输入文字');
+  await until(() => h.events.filter((e) => e.type === 'done').length === 2 && h.engine.snapshot().status === 'idle');
+  assert.equal(h.systems.length, 2);
+  assert.ok(h.systems[1].includes('Recent completed tasks:'));
+  assert.ok(h.systems[1].includes('已打开日历'));
+  assert.equal(h.systems[1].includes('已输入文字'), false);
+
+  const off = harness({ settings: () => ({ memoryEnabled: false }), replies: ['{"action":"done","summary":"summary-old-AAA"}', '{"action":"done","summary":"summary-new-BBB"}'] });
+  await off.engine.command('第一件事');
+  await until(() => isDone(off));
+  await off.engine.command('第二件事');
+  await until(() => off.events.filter((e) => e.type === 'done').length === 2 && off.engine.snapshot().status === 'idle');
+  assert.equal(off.systems[1].includes('Recent completed tasks'), false);
+  assert.equal(off.systems[1].includes('summary-old-AAA'), false);
+  assert.equal(off.events.filter((e) => e.type === 'done').pop().summary, 'summary-new-BBB');
+});
+
+test('smart: memory keeps only the last 5 completed tasks and caps the line at 200 chars', async () => {
+  const replies = Array.from({ length: 8 }, (_, i) => JSON.stringify({ action: 'done', summary: 'summary-' + (i + 1) }));
+  const h = harness({ replies });
+  for (let i = 1; i <= 7; i++) {
+    await h.engine.command('t' + i);
+    await until(() => h.events.filter((e) => e.type === 'done').length === i && h.engine.snapshot().status === 'idle');
+  }
+  await h.engine.command('t8');
+  await until(() => h.events.filter((e) => e.type === 'done').length === 8 && h.engine.snapshot().status === 'idle');
+  const mem8 = h.systems[7];
+  assert.ok(mem8.includes('summary-3'));
+  assert.ok(mem8.includes('summary-7'));
+  assert.equal(mem8.includes('summary-1'), false);
+  assert.equal(mem8.includes('summary-2'), false);
+
+  const longSummary = 'S'.repeat(260);
+  const h2 = harness({ replies: [JSON.stringify({ action: 'done', summary: longSummary }), '{"action":"done","summary":"second"}'] });
+  await h2.engine.command('long-one');
+  await until(() => isDone(h2));
+  await h2.engine.command('next-one');
+  await until(() => h2.events.filter((e) => e.type === 'done').length === 2 && h2.engine.snapshot().status === 'idle');
+  const line = h2.systems[1].split('\n').find((l) => l.startsWith('Recent completed tasks:'));
+  assert.ok(line);
+  assert.ok(line.length <= 200, 'memory line length ' + line.length);
+  assert.ok(line.includes('Recent completed tasks: long-one → SSS'));
+});
+
+test('smart: stuck reflection hint appears after 2 repeats / 2 unchanged steps; brakes still stop with stats', async () => {
+  const h = harness({ replies: ['{"action":"move","x":5,"y":6}'], frames: (n) => 'F' + n });
+  await h.engine.command('重复反思');
+  await until(() => h.events.some((e) => e.type === 'error') && h.engine.snapshot().status === 'idle');
+  assert.equal(h.modelCalls, 4);
+  assert.equal(h.systems[1].includes('You appear stuck'), false);
+  assert.equal(h.systems[2].includes('You appear stuck'), false); // sameAct was still 1 when this note was built
+  assert.ok(h.systems[3].includes('You appear stuck'));
+  const err = h.events.find((e) => e.type === 'error');
+  assert.ok(err.error.includes('同一个动作重复了 3 次'));
+  assert.equal(err.stats.steps, 4);
+  assert.equal(err.stats.actionCount, 3);
+  assert.ok(err.stats.elapsedMs >= 0 && err.stats.modelMs >= 0);
+
+  const h2 = harness({
+    replies: ['{"action":"move","x":1,"y":1}', '{"action":"move","x":2,"y":2}', '{"action":"move","x":3,"y":3}', '{"action":"move","x":4,"y":4}', '{"action":"done","summary":"never"}'],
+    frames: () => 'A',
+  });
+  await h2.engine.command('不变反思');
+  await until(() => h2.events.some((e) => e.type === 'error') && h2.engine.snapshot().status === 'idle');
+  assert.equal(h2.modelCalls, 4);
+  assert.equal(h2.systems[1].includes('You appear stuck'), false);
+  assert.ok(h2.systems[2].includes('You appear stuck'));
+  assert.ok(h2.events.find((e) => e.type === 'error').error.includes('画面连续 4 步没有变化'));
+});
+
+test('smart: brake thresholds honour noChangeStopSteps and sameActionStopCount; maxSteps caps the loop', async () => {
+  const h = harness({
+    settings: () => ({ noChangeStopSteps: 2 }),
+    replies: ['{"action":"move","x":1,"y":1}', '{"action":"move","x":2,"y":2}', '{"action":"done","summary":"never"}'],
+    frames: () => 'A',
+  });
+  await h.engine.command('不变刹车参数');
+  await until(() => h.events.some((e) => e.type === 'error') && h.engine.snapshot().status === 'idle');
+  assert.equal(h.modelCalls, 2);
+  assert.equal(h.requests.length, 2);
+  assert.ok(h.events.find((e) => e.type === 'error').error.includes('画面连续 2 步没有变化'));
+
+  const h2 = harness({
+    settings: () => ({ sameActionStopCount: 2 }),
+    replies: ['{"action":"move","x":5,"y":6}'],
+    frames: (n) => 'F' + n,
+  });
+  await h2.engine.command('重复参数');
+  await until(() => h2.events.some((e) => e.type === 'error') && h2.engine.snapshot().status === 'idle');
+  assert.equal(h2.modelCalls, 3);
+  assert.equal(h2.requests.length, 2);
+  assert.ok(h2.events.find((e) => e.type === 'error').error.includes('同一个动作重复了 2 次'));
+
+  const h3 = harness({
+    settings: () => ({ maxSteps: 2 }),
+    replies: ['{"action":"move","x":1,"y":1}', '{"action":"move","x":2,"y":2}', '{"action":"done","summary":"never"}'],
+    frames: (n) => 'F' + n,
+  });
+  await h3.engine.command('步数上限参数');
+  await until(() => h3.events.some((e) => e.type === 'error') && h3.engine.snapshot().status === 'idle');
+  assert.equal(h3.modelCalls, 2);
+  assert.equal(h3.requests.length, 2);
+  assert.ok(h3.systems[0].includes('Step 1/2.'));
+  assert.ok(h3.systems[1].includes('Step 2/2.'));
+  assert.ok(h3.events.find((e) => e.type === 'error').error.includes('达到单次任务步数上限 (2)'));
+});
+
+test('smart: taskTimeoutSec from settings aborts a slow task', async () => {
+  const h = harness({
+    settings: () => ({ taskTimeoutSec: 0.2 }),
+    replies: [
+      async () => { await delay(240); return '{"action":"move","x":1,"y":1}'; },
+      '{"action":"done","summary":"never"}',
+    ],
+    frames: (n) => 'F' + n,
+  });
+  await h.engine.command('超时参数');
+  await until(() => h.events.some((e) => e.type === 'error') && h.engine.snapshot().status === 'idle');
+  assert.equal(h.modelCalls, 1);
+  assert.ok(h.events.find((e) => e.type === 'error').error.includes('任务超时'));
+});
+
+test('smart: task stats (steps, elapsedMs, modelMs, actionCount) are saved on snapshot and emitted with done', async () => {
+  const h = harness({
+    replies: ['{"actions":[{"action":"click","x":123,"y":45},{"action":"type","text":"hello"},{"action":"done","summary":"ok"}]}'],
+    frames: (n) => ['A', 'B', 'C'][n - 1] || 'C',
+  });
+  await h.engine.command('统计');
+  await until(() => isDone(h));
+  const snap = h.engine.snapshot();
+  const doneEv = h.events.find((e) => e.type === 'done');
+  assert.deepEqual(Object.keys(snap.stats).sort(), ['actionCount', 'elapsedMs', 'modelMs', 'steps']);
+  assert.equal(snap.stats.steps, 1);
+  assert.equal(snap.stats.actionCount, 2);
+  assert.ok(snap.stats.elapsedMs >= 0);
+  assert.ok(snap.stats.modelMs >= 0);
+  assert.equal(doneEv.stats.steps, 1);
+  assert.equal(doneEv.stats.actionCount, 2);
+  assert.ok(doneEv.stats.elapsedMs >= 0);
+  assert.ok(doneEv.stats.modelMs >= 0);
 });

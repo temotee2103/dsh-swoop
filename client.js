@@ -12,8 +12,25 @@ window.__ModuleLoader__.load({
 
     const API = '/api/swoop/';
 
-    const LANG_ZH = typeof navigator !== 'undefined' && String(navigator.language || '').toLowerCase().indexOf('zh') === 0;
+    function resolveUiZh(lang, navLang) {
+      if (lang === 'zh') return true;
+      if (lang === 'en') return false;
+      const l = String(navLang != null ? navLang : (typeof navigator !== 'undefined' ? navigator.language : '') || '').toLowerCase();
+      return l.indexOf('zh') === 0;
+    }
+    let LANG_ZH = resolveUiZh('auto');
     function t(zh, en) { return LANG_ZH ? zh : en; }
+
+    const DEFAULT_UI_SETTINGS = {
+      enabled: true, autoListen: true, wakeWord: '', vadThreshold: 0.022, endSilenceMs: 1400, minSpeechMs: 350, maxUtteranceMs: 45000,
+      ttsEnabled: true, language: 'auto',
+      modelMode: 'follow', provider: '', model: '', reasoningEffort: 'low', maxTokensPerStep: 140,
+      screenshotWidth: 1100, screenshotQuality: 60, gridOverlay: true,
+      maxSteps: 24, taskTimeoutSec: 120, noChangeStopSteps: 4, sameActionStopCount: 3,
+      confirmMode: 'risky', blockedApps: [], emergencyHotkey: 'Ctrl+Alt+Esc',
+      uiLanguage: 'auto', orbSize: 58, reduceMotion: false, showStatusChip: true,
+    };
+    const NUMERIC_SETTING_KEYS = ['vadThreshold', 'endSilenceMs', 'minSpeechMs', 'maxUtteranceMs', 'maxTokensPerStep', 'screenshotWidth', 'screenshotQuality', 'maxSteps', 'taskTimeoutSec', 'noChangeStopSteps', 'sameActionStopCount', 'orbSize'];
 
     // ── pure voice helpers (no DOM/React; node self-check extracts this block) ──
     const STOP_WORDS = ['停', '停下', '停止', '取消', '算了', '不要', '不用了', '别做了'];
@@ -31,10 +48,21 @@ window.__ModuleLoader__.load({
       if (typeof j.wakeWord === 'string') out.wakeWord = j.wakeWord;
       return out;
     }
-    function loadCfg() {
+    // precedence: DEFAULT_CFG <- localStorage['swoop-settings'] <- server settings
+    function mergeCfg(local, server) {
+      const out = Object.assign({}, DEFAULT_CFG, local && typeof local === 'object' ? local : {});
+      if (server && typeof server === 'object') {
+        ['vadThreshold', 'endSilenceMs', 'minSpeechMs', 'maxUtteranceMs'].forEach(function (k) {
+          if (typeof server[k] === 'number' && isFinite(server[k])) out[k] = server[k];
+        });
+        if (typeof server.wakeWord === 'string') out.wakeWord = server.wakeWord;
+      }
+      return out;
+    }
+    function loadCfg(server) {
       let raw = null;
       try { raw = localStorage.getItem('swoop-settings'); } catch (e) {}
-      return parseCfg(raw);
+      return mergeCfg(parseCfg(raw), server);
     }
     function hasWakeWord(text, wakeWord) {
       const w = String(wakeWord == null ? '' : wakeWord).trim().toLowerCase();
@@ -186,16 +214,53 @@ window.__ModuleLoader__.load({
 .sw-mini-status{ position:absolute; transform:translateX(-50%); background:rgba(8,11,18,.72); color:#f2f5fb; font-size:12px; padding:3px 10px; border-radius:12px; white-space:nowrap; pointer-events:none; backdrop-filter:blur(10px); }
 .sw-mini-say{ position:fixed; left:50%; bottom:42px; transform:translateX(-50%); max-width:640px; text-align:center; background:rgba(8,11,18,.74); color:#fff; font-size:15px; line-height:1.45; padding:8px 16px; border-radius:16px; pointer-events:none; z-index:81; backdrop-filter:blur(12px); }
 @media (prefers-reduced-motion: reduce){ .sw-orb, .sw-orb::before, .sw-core, .sw-empty .orb, .sw-ic, .sw-msg, .sw-ring { animation:none !important; } }
+.sw-root.sw-reduce-motion *, .sw-root.sw-reduce-motion *::before, .sw-root.sw-reduce-motion *::after { animation:none !important; transition:none !important; }
+.sw-orb.off{ filter:grayscale(.75); opacity:.62; }
+.sw-listen-btn{ position:absolute; transform:translateX(-50%); pointer-events:auto; padding:5px 12px; border-radius:14px; border:1px solid rgba(255,255,255,.16);
+  background:rgba(10,14,24,.78); color:#f2f5fb; font:inherit; font-size:12px; cursor:pointer; z-index:5; white-space:nowrap; }
+.sw-listen-btn:hover{ background:rgba(255,255,255,.14); }
+.sw-set-backdrop{ position:fixed; inset:0; background:rgba(3,6,12,.45); z-index:89; pointer-events:auto; }
+.sw-set-card{ position:fixed; left:50%; top:50%; transform:translate(-50%,-50%); z-index:90; pointer-events:auto;
+  width:min(460px, calc(100vw - 28px)); max-height:min(84vh, 680px); overflow-y:auto; border-radius:20px; padding:16px 18px 14px;
+  background:rgba(12,16,26,.86); backdrop-filter:blur(26px) saturate(1.4); -webkit-backdrop-filter:blur(26px);
+  border:1px solid rgba(255,255,255,.13); box-shadow:0 28px 80px rgba(0,0,0,.6); color:#f2f5fb; font:inherit; font-size:13px;
+  animation:sw-pop .18s ease both; }
+.sw-set-card::-webkit-scrollbar{ width:5px } .sw-set-card::-webkit-scrollbar-thumb{ background:rgba(255,255,255,.18); border-radius:3px }
+.sw-set-head{ display:flex; align-items:center; justify-content:space-between; margin-bottom:8px; }
+.sw-set-head h3{ margin:0; font-size:15px; font-weight:650; letter-spacing:.02em; }
+.sw-set-x{ width:28px; height:28px; border-radius:50%; border:1px solid rgba(255,255,255,.16); background:rgba(255,255,255,.06);
+  color:#f2f5fb; cursor:pointer; font:inherit; font-size:14px; line-height:1; }
+.sw-set-x:hover{ background:rgba(255,255,255,.14); }
+.sw-set-group{ margin:12px 0 4px; font-size:11.5px; letter-spacing:.08em; color:rgba(242,245,251,.45); }
+.sw-set-row{ display:flex; align-items:center; justify-content:space-between; gap:12px; padding:6px 0; border-bottom:1px solid rgba(255,255,255,.05); }
+.sw-set-checkrow{ cursor:pointer; user-select:none; }
+.sw-set-label{ flex:1; min-width:0; color:#f2f5fb; }
+.sw-set-ctl{ display:flex; align-items:center; gap:8px; flex:none; }
+.sw-set-ctl input[type=text], .sw-set-ctl input[type=number], .sw-set-ctl select{ height:28px; padding:0 8px; border-radius:8px;
+  border:1px solid rgba(255,255,255,.14); background:rgba(255,255,255,.06); color:#f2f5fb; font:inherit; font-size:12.5px; outline:none; }
+.sw-set-ctl input[type=text]{ width:150px; } .sw-set-ctl input[type=number]{ width:84px; }
+.sw-set-ctl select option{ background:#141a28; color:#f2f5fb; }
+.sw-set-ctl input[type=range]{ width:130px; accent-color:#4f9dff; }
+.sw-set-ctl input[type=checkbox]{ accent-color:#4f9dff; margin:0; }
+.sw-set-val{ min-width:52px; text-align:right; font-variant-numeric:tabular-nums; color:rgba(242,245,251,.75); font-size:12px; }
+.sw-set-foot{ display:flex; align-items:center; justify-content:flex-end; gap:8px; margin-top:14px; }
+.sw-set-note{ margin-right:auto; font-size:12px; color:#5ff0a0; }
+.sw-set-note.err{ color:#ff8e84; }
+.sw-set-btn{ padding:7px 16px; border-radius:12px; border:1px solid rgba(255,255,255,.16); background:rgba(255,255,255,.06); color:#f2f5fb;
+  font:inherit; font-size:12.5px; cursor:pointer; }
+.sw-set-btn:hover{ background:rgba(255,255,255,.14); }
+.sw-set-btn.primary{ border:none; background:linear-gradient(135deg,#4f9dff,#6a6bff); color:#fff; font-weight:600; }
+.sw-set-btn:disabled{ opacity:.55; cursor:default; }
 `;
 
     const STATUS = {
-      idle: { label: t('待命', 'Idle'), color: '#8b93a3' },
-      thinking: { label: t('正在看屏幕', 'Looking at the screen'), color: '#5ba8ff' },
-      acting: { label: t('正在操作', 'Working'), color: '#3ddc84' },
-      confirming: { label: t('等你确认', 'Waiting for you'), color: '#ffb020' },
-      error: { label: t('出错了', 'Something went wrong'), color: '#ff5a4d' },
+      idle: { zh: '待命', en: 'Idle', color: '#8b93a3' },
+      thinking: { zh: '正在看屏幕', en: 'Looking at the screen', color: '#5ba8ff' },
+      acting: { zh: '正在操作', en: 'Working', color: '#3ddc84' },
+      confirming: { zh: '等你确认', en: 'Waiting for you', color: '#ffb020' },
+      error: { zh: '出错了', en: 'Something went wrong', color: '#ff5a4d' },
     };
-    function st(s) { return STATUS[s] || STATUS.idle; }
+    function st(s) { const x = STATUS[s] || STATUS.idle; return { label: t(x.zh, x.en), color: x.color }; }
 
     function actionLine(a) {
       if (!a || !a.action) return '';
@@ -259,6 +324,12 @@ window.__ModuleLoader__.load({
       const [speaking, setSpeaking] = useState(false);
       const [notice, setNotice] = useState('');
       const [transcriptOpen, setTranscriptOpen] = useState(false);
+      const [srvSettings, setSrvSettings] = useState(null);
+      const [sheetOpen, setSheetOpen] = useState(false);
+      const [draft, setDraft] = useState(null);
+      const [saving, setSaving] = useState(false);
+      const [saveNote, setSaveNote] = useState('');
+      const [saveErr, setSaveErr] = useState(false);
       const [pos, setPos] = useState(function () {
         try { var v = localStorage.getItem('swoop-orb-x'); if (v != null) return Number(v); } catch (e) {}
         return Math.round((typeof window !== 'undefined' ? window.innerWidth : 1200) / 2 - 29);
@@ -276,11 +347,60 @@ window.__ModuleLoader__.load({
       const sendTimesRef = useRef([]);
       const discardRef = useRef(null);
       const noticeTimer = useRef(null);
+      const sheetOpenRef = useRef(false);
+      const dirtyRef = useRef(false);
+      const saveTimer = useRef(null);
+      const orbSizeRef = useRef(58);
+      const remoteRef = useRef(null);
+      const uiRef = useRef(DEFAULT_UI_SETTINGS);
+      const clickTimer = useRef(null);
+
+      const ui = srvSettings || DEFAULT_UI_SETTINGS;
+      const enabled = ui.enabled !== false;
+      const orbSize = ui.orbSize || 58;
+      sheetOpenRef.current = sheetOpen;
+      orbSizeRef.current = orbSize;
+      remoteRef.current = srvSettings;
+      uiRef.current = ui;
+      LANG_ZH = resolveUiZh(ui.uiLanguage);
 
       function addMsg(role, text) {
         const id = ++seq.current;
         setConv(function (c) { return c.concat([{ id: id, role: role, text: text }]).slice(-80); });
       }
+
+      const openSettings = useCallback(function () {
+        dirtyRef.current = false;
+        setSaveNote(''); setSaveErr(false); setSaving(false);
+        setDraft(Object.assign({}, DEFAULT_UI_SETTINGS, (remoteRef.current || uiRef.current || DEFAULT_UI_SETTINGS)));
+        setSheetOpen(true);
+        // refresh from the server (best effort; never blocks opening the sheet)
+        fetch(API + 'settings').then(function (r) { return r.json(); }).then(function (j) {
+          if (!j || !j.ok || !j.settings) return;
+          const merged = Object.assign({}, DEFAULT_UI_SETTINGS, j.settings);
+          setSrvSettings(merged);
+          if (!dirtyRef.current) setDraft(merged);
+        }).catch(function () {});
+      }, []);
+      const closeSettings = useCallback(function () {
+        sheetOpenRef.current = false;
+        dirtyRef.current = false;
+        if (saveTimer.current) { clearTimeout(saveTimer.current); saveTimer.current = null; }
+        setSheetOpen(false); setDraft(null); setSaving(false); setSaveNote(''); setSaveErr(false);
+      }, []);
+      const updateDraft = useCallback(function (key, value) {
+        dirtyRef.current = true;
+        setSaveNote('');
+        setDraft(function (d) { if (!d) return d; const o = Object.assign({}, d); o[key] = value; return o; });
+      }, []);
+
+      useEffect(function () {
+        let alive = true;
+        fetch(API + 'settings').then(function (r) { return r.json(); }).then(function (j) {
+          if (alive && j && j.ok && j.settings) setSrvSettings(Object.assign({}, DEFAULT_UI_SETTINGS, j.settings));
+        }).catch(function () {});
+        return function () { alive = false; };
+      }, []);
 
       useEffect(function () {
         let alive = true;
@@ -320,7 +440,9 @@ window.__ModuleLoader__.load({
 
       useEffect(function () {
         function onKey(e) {
-          if (e.key !== 'Escape' || !modeRef.current) return;
+          if (e.key !== 'Escape') return;
+          if (sheetOpenRef.current) { e.stopPropagation(); closeSettings(); return; }
+          if (!modeRef.current) return;
           const now = Date.now();
           const active = statusRef.current !== 'idle';
           if (active) {
@@ -348,7 +470,7 @@ window.__ModuleLoader__.load({
       useEffect(function () {
         function onMove(e) {
           if (!dragRef.current) return;
-          const x = Math.max(8, Math.min(window.innerWidth - 66, e.clientX - dragRef.current.offset));
+          const x = Math.max(8, Math.min(window.innerWidth - (orbSizeRef.current || 58) - 8, e.clientX - dragRef.current.offset));
           dragRef.current.last = x;
           setPos(x);
         }
@@ -367,7 +489,15 @@ window.__ModuleLoader__.load({
       }, [pos]);
 
       useEffect(function () {
-        return function () { if (noticeTimer.current) clearTimeout(noticeTimer.current); };
+        setPos(function (p) { return Math.max(8, Math.min(p, Math.max(8, window.innerWidth - orbSize - 8))); });
+      }, [orbSize]);
+
+      useEffect(function () {
+        return function () {
+          if (noticeTimer.current) clearTimeout(noticeTimer.current);
+          if (saveTimer.current) clearTimeout(saveTimer.current);
+          if (clickTimer.current) clearTimeout(clickTimer.current);
+        };
       }, []);
 
       const status = snap ? snap.status : 'idle';
@@ -387,9 +517,18 @@ window.__ModuleLoader__.load({
       }, []);
       discardRef.current = discardRec;
 
+      // master switch off: leave Swoop Mode, drop the mic, never auto-listen
+      useEffect(function () {
+        if (!enabled) {
+          if (modeRef.current) setMode(false);
+          if (discardRef.current) discardRef.current();
+        }
+      }, [enabled]);
+
       const speakSeq = useRef(0);
       const playingRef = useRef(null);
       const speak = useCallback(async function (text) {
+        if (uiRef.current.ttsEnabled === false) return;
         const t = String(text || '').trim();
         if (!t) return;
         const my = ++speakSeq.current;
@@ -449,7 +588,7 @@ window.__ModuleLoader__.load({
         try { await r.ac.close(); } catch (e) {}
         if (!r.chunks.length) return;
         const wav = encodeWav(r.chunks, r.rate);
-        const j = await post('voice', { wav: bytesToBase64(wav), language: 'auto' });
+        const j = await post('voice', { wav: bytesToBase64(wav), language: (uiRef.current && uiRef.current.language) || 'auto' });
         if (!(j && j.ok && j.text)) {
           if (j && j.ok) { /* silence / nothing heard — just keep listening */ }
           else { addMsg('err', (j && j.error) || t('语音识别失败', 'Speech recognition failed')); setCoolUntil(Date.now() + 3000); }
@@ -486,8 +625,8 @@ window.__ModuleLoader__.load({
       sendTextRef.current = sendText;
 
       const startRec = useCallback(async function () {
-        if (recRef.current) return;
-        const cfg = loadCfg();
+        if (recRef.current || !uiRef.current.enabled) return;
+        const cfg = loadCfg(remoteRef.current);
         try {
           const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
           const AC = window.AudioContext || window.webkitAudioContext;
@@ -507,14 +646,25 @@ window.__ModuleLoader__.load({
             const v = rec.vad;
             if (rms > cfg.vadThreshold) {
               v.loud = (v.loud || 0) + 1;
-              if (!v.speaking && v.loud >= 3) { v.speaking = true; v.speechStart = now; }
+              if (!v.speaking) {
+                if (v.loud === 1) v.firstLoudAt = now;
+                if (v.loud >= 3) { v.speaking = true; v.speechStart = v.firstLoudAt || now; }
+              }
               v.lastVoice = now;
             } else { v.loud = 0; }
             if (now - v.lastLevel > 110) {
               v.lastLevel = now;
               setLevel(Math.min(1, rms * 9));
             }
-            if (v.speaking && now - v.lastVoice > cfg.endSilenceMs) { finalizeRec.current && finalizeRec.current(); return; }
+            if (v.speaking && now - v.lastVoice > cfg.endSilenceMs) {
+              if (v.lastVoice - v.speechStart < cfg.minSpeechMs) {
+                // voiced span too short: treat as noise, drop the chunks and keep listening
+                chunks.length = 0;
+                v.speaking = false; v.loud = 0; v.startAt = now; v.lastVoice = 0;
+                return;
+              }
+              finalizeRec.current && finalizeRec.current(); return;
+            }
             if (v.speaking && now - v.startAt > cfg.maxUtteranceMs) { finalizeRec.current && finalizeRec.current(); }
             if (!v.speaking && now - v.startAt > 20000) { discardRef.current && discardRef.current(); }
           };
@@ -530,38 +680,149 @@ window.__ModuleLoader__.load({
       // auto-listen: when Swoop Mode opens, and again after each task settles
       const autoRef = useRef(false);
       useEffect(function () {
-        if (!mode) return undefined;
+        if (!mode || !enabled) return undefined;
+        if (!ui.autoListen) return undefined;
         if (voiceOff || speaking) return undefined;
         if (recRef.current) return undefined;
         const wait = Math.max(400, (coolUntil || 0) - Date.now());
         const t = setTimeout(function () { if (!recRef.current) startRec(); }, wait);
         return function () { clearTimeout(t); };
-      }, [mode, voiceOff, speaking, status, recording, coolUntil, startRec]);
+      }, [mode, enabled, ui.autoListen, voiceOff, speaking, status, recording, coolUntil, startRec]);
 
       const toggleMic = useCallback(function () {
+        if (!uiRef.current.enabled) return;
         if (recRef.current) { stopRec(); setVoiceOff(true); }
         else { setVoiceOff(false); startRec(); }
       }, [startRec, stopRec]);
 
+      const saveSettings = useCallback(function () {
+        if (!draft || saving) return;
+        const payload = Object.assign({}, draft);
+        NUMERIC_SETTING_KEYS.forEach(function (k) {
+          const n = typeof payload[k] === 'number' ? payload[k] : Number(payload[k]);
+          if (payload[k] !== '' && payload[k] != null && isFinite(n)) payload[k] = n; else delete payload[k];
+        });
+        setSaving(true);
+        fetch(API + 'settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
+          .then(function (r) { return r.json().catch(function () { return null; }); })
+          .then(function (j) {
+            if (!j || !j.ok) throw new Error((j && j.error) || 'save failed');
+            const merged = Object.assign({}, DEFAULT_UI_SETTINGS, j.settings || {});
+            setSaving(false); setSrvSettings(merged); setDraft(merged); dirtyRef.current = false; setSaveErr(false);
+            setSaveNote('__saved__');
+            if (saveTimer.current) clearTimeout(saveTimer.current);
+            saveTimer.current = setTimeout(function () { saveTimer.current = null; setSaveNote(''); }, 1800);
+          })
+          .catch(function (err) {
+            setSaving(false); setSaveErr(true);
+            setSaveNote(t('保存失败：', 'Save failed: ') + String(err && err.message ? err.message : err));
+          });
+      }, [draft, saving]);
+
+      // ── settings sheet (only rendered while open; draft never touches live state until Save) ──
+      function row(label, ctl) {
+        return h('div', { className: 'sw-set-row' }, h('div', { className: 'sw-set-label' }, label), h('div', { className: 'sw-set-ctl' }, ctl));
+      }
+      function checkRow(label, key) {
+        return h('label', { className: 'sw-set-row sw-set-checkrow' },
+          h('span', { className: 'sw-set-label' }, label),
+          h('span', { className: 'sw-set-ctl' },
+            h('input', { type: 'checkbox', checked: !!draft[key], onChange: function (e) { updateDraft(key, e.target.checked); } })));
+      }
+      function textInput(key, placeholder) {
+        return h('input', { type: 'text', value: draft[key] == null ? '' : draft[key], placeholder: placeholder || '', onChange: function (e) { updateDraft(key, e.target.value); } });
+      }
+      function numInput(key, min, max) {
+        return h('input', { type: 'number', min: min, max: max, value: draft[key] == null ? '' : draft[key],
+          onChange: function (e) { const v = e.target.value; updateDraft(key, v === '' ? '' : Number(v)); } });
+      }
+      function selectInput(key, options) {
+        return h('select', { value: draft[key], onChange: function (e) { updateDraft(key, e.target.value); } },
+          options.map(function (o) { return h('option', { key: o[0], value: o[0] }, o[1]); }));
+      }
+      function rangeRow(label, key, min, max, step, fmt) {
+        const v = Number(draft[key]);
+        return h('div', { className: 'sw-set-row' },
+          h('div', { className: 'sw-set-label' }, label),
+          h('div', { className: 'sw-set-ctl' },
+            h('input', { type: 'range', min: min, max: max, step: step, value: isFinite(v) ? v : min, onChange: function (e) { updateDraft(key, Number(e.target.value)); } }),
+            h('span', { className: 'sw-set-val' }, fmt ? fmt(v) : String(v))));
+      }
+      const sheet = sheetOpen && draft ? h('div', { className: 'sw-set-root' },
+        h('div', { className: 'sw-set-backdrop', onClick: closeSettings }),
+        h('div', { className: 'sw-set-card', role: 'dialog', 'aria-modal': 'true', 'aria-label': t('设置', 'Settings') },
+          h('div', { className: 'sw-set-head' },
+            h('h3', null, t('设置', 'Settings') + ' · Swoop'),
+            h('button', { type: 'button', className: 'sw-set-x', 'aria-label': t('关闭', 'Close'), onClick: closeSettings }, '×')),
+          h('div', { className: 'sw-set-group' }, t('总开关', 'General')),
+          checkRow(t('启用 Swoop', 'Enable Swoop'), 'enabled'),
+          checkRow(t('自动监听', 'Auto-listen'), 'autoListen'),
+          checkRow(t('语音播报', 'Speak replies'), 'ttsEnabled'),
+          h('div', { className: 'sw-set-group' }, t('语音', 'Voice')),
+          row(t('唤醒词（留空 = 不限制）', 'Wake word (blank = any)'), textInput('wakeWord', 'Swoop')),
+          rangeRow(t('开口灵敏度', 'Mic threshold'), 'vadThreshold', 0.008, 0.08, 0.002, function (v) { return v.toFixed(3); }),
+          rangeRow(t('说完后静音多久发送', 'End-of-speech silence'), 'endSilenceMs', 600, 4000, 100, function (v) { return v + ' ms'; }),
+          row(t('识别语言', 'Recognition language'), selectInput('language', [['auto', t('自动', 'Auto')], ['zh', '中文'], ['en', 'English'], ['ms', 'Bahasa Melayu']])),
+          h('div', { className: 'sw-set-group' }, t('模型', 'Model')),
+          row(t('模型来源', 'Model source'), selectInput('modelMode', [['follow', t('跟随 DSH 默认', 'Follow DSH default')], ['custom', t('指定模型', 'Custom')]])),
+          draft.modelMode === 'custom' ? row(t('Provider', 'Provider'), textInput('provider', 'provider')) : null,
+          draft.modelMode === 'custom' ? row(t('模型', 'Model'), textInput('model', 'model')) : null,
+          row(t('思考强度', 'Reasoning effort'), selectInput('reasoningEffort', [['low', 'low'], ['medium', 'medium'], ['high', 'high']])),
+          row(t('每步最大 tokens', 'Max tokens per step'), numInput('maxTokensPerStep', 64, 800)),
+          h('div', { className: 'sw-set-group' }, t('画面', 'Screen')),
+          row(t('截图宽度 (px)', 'Screenshot width (px)'), numInput('screenshotWidth', 600, 1920)),
+          row(t('截图质量', 'Screenshot quality'), numInput('screenshotQuality', 30, 90)),
+          checkRow(t('坐标网格', 'Coordinate grid'), 'gridOverlay'),
+          row(t('单任务最多步数', 'Max steps per task'), numInput('maxSteps', 1, 60)),
+          row(t('单任务超时 (秒)', 'Task timeout (s)'), numInput('taskTimeoutSec', 20, 600)),
+          h('div', { className: 'sw-set-group' }, t('交互', 'Interaction')),
+          row(t('界面语言', 'Interface language'), selectInput('uiLanguage', [['auto', t('自动', 'Auto')], ['zh', '中文'], ['en', 'English']])),
+          checkRow(t('减弱动画', 'Reduce motion'), 'reduceMotion'),
+          rangeRow(t('浮球大小', 'Orb size'), 'orbSize', 40, 96, 1, function (v) { return v + ' px'; }),
+          checkRow(t('状态标签', 'Status chip'), 'showStatusChip'),
+          h('div', { className: 'sw-set-foot' },
+            h('span', { className: 'sw-set-note' + (saveErr ? ' err' : '') }, saveNote === '__saved__' ? t('已保存', 'Saved') : saveNote),
+            h('button', { type: 'button', className: 'sw-set-btn', onClick: closeSettings }, t('取消', 'Cancel')),
+            h('button', { type: 'button', className: 'sw-set-btn primary', disabled: saving, onClick: saveSettings }, saving ? t('保存中…', 'Saving…') : t('保存', 'Save')))
+        )) : null;
+
       const working = !speaking && (status === 'thinking' || status === 'acting');
-      const orbClass = 'sw-orb' + (recording ? ' rec' : '') + (status === 'thinking' ? ' busy' : '') + (status === 'acting' ? ' busy ok' : '') + (status === 'confirming' ? ' busy warn' : '') + (working ? ' working' : '') + (speaking ? ' speaking' : '');
+      const orbClass = 'sw-orb' + (enabled ? '' : ' off') + (recording ? ' rec' : '') + (status === 'thinking' ? ' busy' : '') + (status === 'acting' ? ' busy ok' : '') + (status === 'confirming' ? ' busy warn' : '') + (working ? ' working' : '') + (speaking ? ' speaking' : '');
+      const rootClass = 'sw-root' + (ui.reduceMotion ? ' sw-reduce-motion' : '');
 
       const orb = h('button', {
-        type: 'button', className: orbClass, 'aria-label': 'Swoop', title: t('点击进入 Swoop Mode · 拖动可移动', 'Click for Swoop Mode · drag to move'),
+        type: 'button', className: orbClass, 'aria-label': 'Swoop',
+        title: enabled ? t('点击进入 Swoop Mode · 拖动可移动 · 右键设置', 'Click for Swoop Mode · drag to move · right-click for settings') : t('Swoop 已关闭 · 点击打开设置', 'Swoop is off · click for settings'),
         onPointerDown: function (e) {
           if (e.button !== 0) return;
           dragRef.current = { offset: e.clientX - pos, start: pos, last: pos };
         },
         onClick: function () {
           if (dragRef.current && dragRef.current.moved) return;
-          if (mode) { setMode(false); if (recRef.current) discardRec(); return; }
-          setVoiceOff(false); setMode(true);
+          if (clickTimer.current) { clearTimeout(clickTimer.current); clickTimer.current = null; return; }
+          // short delay so a double-click opens settings without toggling Swoop Mode
+          clickTimer.current = setTimeout(function () {
+            clickTimer.current = null;
+            if (uiRef.current.enabled === false) { openSettings(); return; }
+            if (modeRef.current) { setMode(false); if (recRef.current) discardRef.current && discardRef.current(); return; }
+            setVoiceOff(false); setMode(true);
+          }, 220);
         },
-        style: { left: pos + 'px', top: '14px' },
+        onDoubleClick: function (e) {
+          e.preventDefault();
+          if (clickTimer.current) { clearTimeout(clickTimer.current); clickTimer.current = null; }
+          openSettings();
+        },
+        onContextMenu: function (e) {
+          e.preventDefault();
+          if (clickTimer.current) { clearTimeout(clickTimer.current); clickTimer.current = null; }
+          openSettings();
+        },
+        style: { left: pos + 'px', top: '14px', width: orbSize + 'px', height: orbSize + 'px' },
       }, h('span', { className: 'sw-core' }));
 
       if (!mode) {
-        return h('div', { className: 'sw-root' }, h('style', null, CSS), orb);
+        return h('div', { className: rootClass }, h('style', null, CSS), orb, sheet);
       }
 
       const confirmCard = confirmReq ? h('div', { className: 'sw-confirm' },
@@ -575,12 +836,16 @@ window.__ModuleLoader__.load({
       const statusText = speaking ? t('Swoop 正在说…', 'Speaking…') : recording ? t('在听…', 'Listening…') : voiceOff ? t('麦克风已关，点浮球开', 'Mic off — click the orb') : (active ? stInfo.label : t('说句话就行…', 'Say something…'));
       const lineText = notice ? notice : (ask ? (t('需要你：', 'Input needed: ') + ask) : (error ? (t('错误：', 'Error: ') + error) : (say && !active ? '“' + say + '”' : '')));
 
-      return h('div', { className: 'sw-root', style: { zIndex: 80, pointerEvents: 'none' } },
+      return h('div', { className: rootClass, style: { zIndex: 80, pointerEvents: 'none' } },
         h('style', null, CSS),
         orb,
-        statusText ? h('div', { className: 'sw-mini-status', style: { left: (pos + 29) + 'px', top: '78px' } }, statusText) : null,
+        (enabled && !ui.autoListen) ? h('button', { type: 'button', className: 'sw-listen-btn',
+          style: { left: (pos + orbSize / 2) + 'px', top: (14 + orbSize + (ui.showStatusChip ? 34 : 10)) + 'px' }, onClick: toggleMic },
+          recording ? t('停止聆听', 'Stop listening') : t('开始聆听', 'Start listening')) : null,
+        (ui.showStatusChip && statusText) ? h('div', { className: 'sw-mini-status', style: { left: (pos + orbSize / 2) + 'px', top: (14 + orbSize + 6) + 'px' } }, statusText) : null,
         lineText ? h('div', { className: 'sw-mini-say' }, lineText) : null,
-        confirmCard
+        confirmCard,
+        sheet
       );
     }
 

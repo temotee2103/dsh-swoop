@@ -5,8 +5,10 @@ Request : {"id": 1, "op": "capture", "maxWidth": 1400, "quality": 72}
 Response: {"id": 1, "ok": true, "w": 1400, "h": 933, "sw": 3120, "sh": 2080,
            "mime": "image/jpeg", "data": "<base64>"}
 
-Ops: capture, cursor, move, hover, drag, click, scroll, type, key, paste, ping.
+Ops: capture, cursor, move, hover, drag, click, scroll, type, key, paste,
+foreground, monitors, ping.
 Capabilities are reported once at start: {"ready": true, "platform": "win32", ...}.
+On Windows the bridge also registers Ctrl+Alt+Esc and emits {"event":"emergency","name":"hotkey"}.
 
 Why Python: it is the one runtime that exists on Windows, macOS and Linux and
 whose standard install carries Pillow (ImageGrab). It is a dependency of the
@@ -21,14 +23,20 @@ import subprocess
 import shutil
 import time
 import math
+import threading
 
 PLATFORM = sys.platform
 OS_NAME = "windows" if PLATFORM.startswith("win") else ("macos" if PLATFORM == "darwin" else "linux")
 
 
+OUT_LOCK = threading.Lock()
+
+
 def out(obj):
-    sys.stdout.write(json.dumps(obj, separators=(",", ":")) + "\n")
-    sys.stdout.flush()
+    line = json.dumps(obj, separators=(",", ":")) + "\n"
+    with OUT_LOCK:
+        sys.stdout.write(line)
+        sys.stdout.flush()
 
 
 # ───────────────────────────── capture ─────────────────────────────
@@ -130,6 +138,139 @@ def capture(max_width=1400, quality=72, grid=False):
     im.save(buf, "JPEG", quality=int(quality or 72))
     return {"w": im.size[0], "h": im.size[1], "sw": sw, "sh": sh,
             "mime": "image/jpeg", "data": base64.b64encode(buf.getvalue()).decode("ascii")}
+
+
+# ───────────────────────────── foreground / monitors ─────────────────────────────
+
+def _win_foreground():
+    import ctypes
+    import ctypes.wintypes as wt
+
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    user32.GetForegroundWindow.argtypes = []
+    user32.GetForegroundWindow.restype = wt.HWND
+    user32.GetWindowTextLengthW.argtypes = [wt.HWND]
+    user32.GetWindowTextLengthW.restype = ctypes.c_int
+    user32.GetWindowTextW.argtypes = [wt.HWND, wt.LPWSTR, ctypes.c_int]
+    user32.GetWindowTextW.restype = ctypes.c_int
+    user32.GetWindowThreadProcessId.argtypes = [wt.HWND, ctypes.POINTER(wt.DWORD)]
+    user32.GetWindowThreadProcessId.restype = wt.DWORD
+    kernel32.OpenProcess.argtypes = [wt.DWORD, wt.BOOL, wt.DWORD]
+    kernel32.OpenProcess.restype = wt.HANDLE
+    kernel32.QueryFullProcessImageNameW.argtypes = [wt.HANDLE, wt.DWORD, wt.LPWSTR, ctypes.POINTER(wt.DWORD)]
+    kernel32.QueryFullProcessImageNameW.restype = wt.BOOL
+    kernel32.CloseHandle.argtypes = [wt.HANDLE]
+    kernel32.CloseHandle.restype = wt.BOOL
+
+    hwnd = user32.GetForegroundWindow()
+    if not hwnd:
+        raise RuntimeError("foreground: no foreground window")
+    length = user32.GetWindowTextLengthW(hwnd)
+    buf = ctypes.create_unicode_buffer(max(1, length + 1))
+    if length > 0:
+        user32.GetWindowTextW(hwnd, buf, length + 1)
+    res = {"title": buf.value, "app": ""}
+    pid = wt.DWORD(0)
+    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    if not pid.value:
+        return res
+    res["pid"] = int(pid.value)
+    handle = kernel32.OpenProcess(0x1000, False, pid.value)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if handle:
+        try:
+            path = ctypes.create_unicode_buffer(32768)
+            size = wt.DWORD(len(path))
+            if kernel32.QueryFullProcessImageNameW(handle, 0, path, ctypes.byref(size)):
+                res["app"] = os.path.basename(path.value)
+        finally:
+            kernel32.CloseHandle(handle)
+    return res
+
+
+def _foreground_mac():
+    script = 'tell application "System Events" to get name of first application process whose frontmost is true'
+    try:
+        p = subprocess.run(["osascript", "-e", script], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15)
+    except Exception as e:
+        raise RuntimeError("foreground: osascript failed: %s" % e)
+    if p.returncode != 0:
+        detail = p.stderr.decode("utf-8", "replace").strip()
+        raise RuntimeError("foreground: osascript failed: %s" % (detail or "exit %d" % p.returncode))
+    app = p.stdout.decode("utf-8", "replace").strip()
+    if not app:
+        raise RuntimeError("foreground: osascript returned no application name")
+    return {"title": "", "app": app}
+
+
+def _foreground_linux():
+    if not shutil.which("xdotool"):
+        raise RuntimeError("foreground: xdotool not found")
+    p = subprocess.run(["xdotool", "getactivewindow", "getwindowname"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15)
+    if p.returncode != 0:
+        detail = p.stderr.decode("utf-8", "replace").strip()
+        raise RuntimeError("foreground: xdotool failed: %s" % (detail or "exit %d" % p.returncode))
+    res = {"title": p.stdout.decode("utf-8", "replace").rstrip("\r\n"), "app": ""}
+    p = subprocess.run(["xdotool", "getactivewindow", "getwindowpid"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15)
+    if p.returncode != 0:
+        return res
+    raw = p.stdout.decode("utf-8", "replace").strip()
+    if not raw.isdigit():
+        return res
+    res["pid"] = int(raw)
+    try:
+        with open("/proc/%d/comm" % res["pid"], "r", encoding="utf-8", errors="replace") as f:
+            res["app"] = f.read().strip()
+    except OSError:
+        pass
+    return res
+
+
+def foreground():
+    if PLATFORM.startswith("win"):
+        return _win_foreground()
+    if PLATFORM == "darwin":
+        return _foreground_mac()
+    return _foreground_linux()
+
+
+def _win_monitors():
+    import ctypes
+    import ctypes.wintypes as wt
+
+    class MONITORINFO(ctypes.Structure):
+        _fields_ = [("cbSize", wt.DWORD), ("rcMonitor", wt.RECT), ("rcWork", wt.RECT), ("dwFlags", wt.DWORD)]
+
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    MONITORENUMPROC = ctypes.WINFUNCTYPE(wt.BOOL, wt.HMONITOR, wt.HDC, ctypes.POINTER(wt.RECT), wt.LPARAM)
+    user32.EnumDisplayMonitors.argtypes = [wt.HDC, ctypes.POINTER(wt.RECT), MONITORENUMPROC, wt.LPARAM]
+    user32.EnumDisplayMonitors.restype = wt.BOOL
+    user32.GetMonitorInfoW.argtypes = [wt.HMONITOR, ctypes.POINTER(MONITORINFO)]
+    user32.GetMonitorInfoW.restype = wt.BOOL
+
+    found = []
+
+    def collect(hmonitor, hdc, rect, lparam):
+        info = MONITORINFO()
+        info.cbSize = ctypes.sizeof(MONITORINFO)
+        if user32.GetMonitorInfoW(hmonitor, ctypes.byref(info)):
+            r = info.rcMonitor
+            found.append({"x": int(r.left), "y": int(r.top), "w": int(r.right - r.left),
+                          "h": int(r.bottom - r.top), "primary": bool(info.dwFlags & 0x1)})
+        return 1
+
+    callback = MONITORENUMPROC(collect)
+    if not user32.EnumDisplayMonitors(None, None, callback, 0):
+        raise OSError("monitors: EnumDisplayMonitors failed (winerror %d)" % ctypes.get_last_error())
+    if not found:
+        raise RuntimeError("monitors: no monitors found")
+    return {"monitors": found}
+
+
+def monitors():
+    if PLATFORM.startswith("win"):
+        return _win_monitors()
+    raise RuntimeError("monitors: not supported on %s" % OS_NAME)
 
 
 # ───────────────────────────── input ─────────────────────────────
@@ -579,6 +720,87 @@ def make_input():
     return _linux_input()
 
 
+# ───────────────────────────── global hotkey ─────────────────────────────
+
+HOTKEY_ID = 1
+HOTKEY_MODS = 0x0003        # MOD_CONTROL | MOD_ALT
+HOTKEY_VK = 0x1B            # VK_ESCAPE
+WM_HOTKEY = 0x0312
+WM_QUIT = 0x0012
+
+_HOTKEY_THREAD = None
+_HOTKEY_TID = None
+
+
+def _stderr(msg):
+    try:
+        sys.stderr.write(msg + "\n")
+        sys.stderr.flush()
+    except Exception:
+        pass
+
+
+def start_hotkey():
+    """Windows: register Ctrl+Alt+Esc on a background thread and listen for WM_HOTKEY."""
+    global _HOTKEY_THREAD, _HOTKEY_TID
+    if not PLATFORM.startswith("win"):
+        return
+    import ctypes
+    import ctypes.wintypes as wt
+
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    user32.RegisterHotKey.argtypes = [wt.HWND, ctypes.c_int, wt.UINT, wt.UINT]
+    user32.RegisterHotKey.restype = wt.BOOL
+    user32.UnregisterHotKey.argtypes = [wt.HWND, ctypes.c_int]
+    user32.UnregisterHotKey.restype = wt.BOOL
+    user32.GetMessageW.argtypes = [ctypes.POINTER(wt.MSG), wt.HWND, wt.UINT, wt.UINT]
+    user32.GetMessageW.restype = ctypes.c_int
+    kernel32.GetCurrentThreadId.restype = wt.DWORD
+
+    registered = threading.Event()
+
+    def worker():
+        global _HOTKEY_TID
+        _HOTKEY_TID = int(kernel32.GetCurrentThreadId())
+        try:
+            ok = bool(user32.RegisterHotKey(None, HOTKEY_ID, HOTKEY_MODS, HOTKEY_VK))
+            error = ctypes.get_last_error() if not ok else 0
+        except Exception as e:
+            ok = False
+            error = e
+        if not ok:
+            _stderr("swoop bridge: RegisterHotKey Ctrl+Alt+Esc failed (winerror %s); global emergency hotkey disabled" % error)
+            registered.set()
+            return
+        registered.set()
+        try:
+            msg = wt.MSG()
+            while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+                if msg.message == WM_HOTKEY and msg.wParam == HOTKEY_ID:
+                    out({"event": "emergency", "name": "hotkey"})
+        finally:
+            user32.UnregisterHotKey(None, HOTKEY_ID)
+
+    _HOTKEY_THREAD = threading.Thread(target=worker, name="swoop-hotkey", daemon=True)
+    _HOTKEY_THREAD.start()
+    registered.wait(timeout=2)
+
+
+def stop_hotkey():
+    global _HOTKEY_THREAD
+    thread, tid = _HOTKEY_THREAD, _HOTKEY_TID
+    _HOTKEY_THREAD = None
+    if thread is None or not thread.is_alive() or not PLATFORM.startswith("win"):
+        return
+    try:
+        import ctypes
+        ctypes.windll.user32.PostThreadMessageW(tid, WM_QUIT, 0, 0)
+    except Exception:
+        pass
+    thread.join(timeout=1)
+
+
 def main():
     try:
         sys.stdin.reconfigure(encoding="utf-8", errors="replace")
@@ -592,6 +814,10 @@ def main():
         init_error = str(e)
     else:
         init_error = None
+    try:
+        start_hotkey()
+    except Exception as e:
+        _stderr("swoop bridge: hotkey setup failed: %s" % e)
     out({"ready": True, "platform": OS_NAME, "input": inp is not None,
          "error": init_error, "python": sys.version.split()[0]})
     for line in sys.stdin:
@@ -611,6 +837,10 @@ def main():
         try:
             if op == "ping":
                 res = {"pong": True}
+            elif op == "foreground":
+                res = foreground()
+            elif op == "monitors":
+                res = monitors()
             elif op == "capture":
                 res = capture(req.get("maxWidth", 1400), req.get("quality", 72), bool(req.get("grid", False)))
             elif op == "cursor":
@@ -641,6 +871,7 @@ def main():
             out({"id": rid, "ok": True, **res})
         except Exception as e:
             out({"id": rid, "ok": False, "error": str(e)})
+    stop_hotkey()
 
 
 if __name__ == "__main__":
