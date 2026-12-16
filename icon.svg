@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Skydive">
+  <defs>
+    <radialGradient id="g" cx="50%" cy="42%" r="60%">
+      <stop offset="0%" stop-color="#8fe3ff"/>
+      <stop offset="55%" stop-color="#3d8bff"/>
+      <stop offset="100%" stop-color="#123a8c"/>
+    </radialGradient>
+  </defs>
+  <circle cx="32" cy="32" r="26" fill="url(#g)"/>
+  <circle cx="32" cy="32" r="26" fill="none" stroke="#0b1a3c" stroke-opacity="0.5" stroke-width="2"/>
+  <path d="M14 32c6-9 13-13 18-13s12 4 18 13c-6 9-13 13-18 13s-12-4-18-13z" fill="none" stroke="#ffffff" stroke-opacity="0.9" stroke-width="2.4"/>
+  <circle cx="32" cy="32" r="5" fill="#ffffff"/>
+  <circle cx="32" cy="32" r="2.2" fill="#1b4fd6"/>
+</svg>

@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Swoop 实时操作",
+    "description": "实时电脑操控：它持续看你的屏幕，按你的打字或语音指令驱动鼠标和键盘。支持 Windows / macOS / Linux；执行危险动作前会暂停确认，按两次 Esc 随时停止。",
+    "detail": "docs/DETAIL.md"
+  }
+}

@@ -1,0 +1,126 @@
+/** Same-origin routes on the DSH web server: /api/swoop/* */
+const PREFIX = '/api/swoop';
+
+function json(res, status, body) {
+  const text = JSON.stringify(body);
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'Content-Length': Buffer.byteLength(text),
+  });
+  res.end(text);
+}
+
+function readBody(req, maxBytes = 65536) {
+  return new Promise((resolve) => {
+    let data = '';
+    let done = false;
+    req.on('data', (chunk) => {
+      if (done) return;
+      data += chunk;
+      if (data.length > maxBytes) { done = true; resolve(''); }
+    });
+    req.on('end', () => { if (!done) resolve(data); });
+    req.on('error', () => { if (!done) resolve(''); });
+  });
+}
+
+export function registerRoutes(ctx, engine, helpers) {
+  const webServer = ctx.get('webServer');
+  if (!webServer || typeof webServer.register !== 'function') {
+    helpers.log('swoop: webServer unavailable — routes not registered');
+    return () => {};
+  }
+  const disposers = [];
+  const add = (kind, path, handler) => {
+    disposers.push(webServer.register({ kind, path, handler }));
+  };
+
+  add('exact', `${PREFIX}/status`, async (req, res) => {
+    if (req.method !== 'GET') return json(res, 405, { error: 'method' });
+    try {
+      const snap = engine.snapshot();
+      const sel = engine.modelSelection();
+      const modelInfo = sel ? await engine.detectModelInfo(sel) : null;
+      json(res, 200, { ok: true, ...snap, platform: process.platform, modelInfo });
+    } catch (err) {
+      json(res, 500, { ok: false, error: String(err?.message || err) });
+    }
+  });
+
+  add('exact', `${PREFIX}/command`, async (req, res) => {
+    if (req.method !== 'POST') return json(res, 405, { error: 'method' });
+    const raw = await readBody(req);
+    let body = {};
+    try { body = JSON.parse(raw); } catch {}
+    const text = typeof body.text === 'string' ? body.text : '';
+    if (!text.trim()) return json(res, 400, { error: 'text required' });
+    const r = await engine.command(text);
+    json(res, 200, { ok: true, ...r });
+  });
+
+  add('exact', `${PREFIX}/stop`, async (req, res) => {
+    if (req.method !== 'POST') return json(res, 405, { error: 'method' });
+    engine.stop();
+    json(res, 200, { ok: true });
+  });
+
+  add('exact', `${PREFIX}/confirm`, async (req, res) => {
+    if (req.method !== 'POST') return json(res, 405, { error: 'method' });
+    const raw = await readBody(req);
+    let body = {};
+    try { body = JSON.parse(raw); } catch {}
+    const r = engine.resolveConfirm(Boolean(body.allow));
+    json(res, 200, { ok: true, resolved: r });
+  });
+
+  add('exact', `${PREFIX}/frame`, async (req, res) => {
+    if (req.method !== 'GET') return json(res, 405, { error: 'method' });
+    try {
+      const shot = await engine.capture({ maxWidth: 900, quality: 55 });
+      res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store', 'Content-Length': shot.data.length });
+      res.end(shot.data);
+    } catch (err) {
+      json(res, 503, { error: String(err?.message || err) });
+    }
+  });
+
+  add('exact', `${PREFIX}/voice`, async (req, res) => {
+    if (req.method !== 'POST') return json(res, 405, { error: 'method' });
+    const raw = await readBody(req, 8 * 1024 * 1024);
+    let body = {};
+    try { body = JSON.parse(raw); } catch {}
+    if (typeof body.wav !== 'string' || !body.wav) return json(res, 400, { error: 'wav (base64) required' });
+    const audio = Buffer.from(body.wav, 'base64');
+    if (audio.length < 44) return json(res, 400, { error: 'audio too short' });
+    const stt = ctx.get('speechToText');
+    if (!stt || typeof stt.resolve !== 'function') return json(res, 503, { error: 'speechToText 服务不可用' });
+    try {
+      const snapshot = stt.snapshot?.();
+      let language = typeof body.language === 'string' && body.language ? body.language : undefined;
+      if (language === 'auto') language = undefined;
+      const spec = stt.resolve({ audio: new Uint8Array(audio), language });
+      const transcript = await stt.transcribe(spec, AbortSignal.timeout(60000));
+      json(res, 200, { ok: true, text: transcript.text, audioSeconds: transcript.audioSeconds, inferenceSeconds: transcript.inferenceSeconds, providers: (snapshot?.providers || []).map((p) => ({ id: p.id, name: p.name, location: p.location })) });
+    } catch (err) {
+      json(res, 500, { ok: false, error: String(err?.message || err) });
+    }
+  });
+
+  add('exact', `${PREFIX}/events`, (req, res) => {
+    if (req.method !== 'GET') return json(res, 405, { error: 'method' });
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+    });
+    res.write(`data: ${JSON.stringify({ type: 'hello', snapshot: engine.snapshot() })}\n\n`);
+    const off = engine.subscribe((ev) => {
+      try { res.write(`data: ${JSON.stringify(ev)}\n\n`); } catch {}
+    });
+    const ping = setInterval(() => { try { res.write(`: ping\n\n`); } catch {} }, 15000);
+    req.on('close', () => { clearInterval(ping); off(); });
+  });
+
+  return () => { for (const d of disposers) { try { d(); } catch {} } };
+}

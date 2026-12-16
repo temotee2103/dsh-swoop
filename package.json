@@ -1,0 +1,58 @@
+{
+  "name": "dsh-swoop",
+  "version": "0.2.0",
+  "private": false,
+  "type": "module",
+  "description": "Swoop — real-time computer-use agent for DeepSeek Harness. See the screen, speak or type, and it clicks and types for you on Windows, macOS and Linux.",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "host",
+    "native",
+    "locale/*.json",
+    "docs",
+    "icon.svg",
+    "README.md"
+  ],
+  "engines": {
+    "dsh": ">=0.2.1-rc.2 <0.4.0-0"
+  },
+  "license": "MIT",
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": []
+    }
+  },
+  "keywords": [
+    "dsh-plugin",
+    "dsh",
+    "computer-use",
+    "computer-use-agent",
+    "voice-control",
+    "realtime",
+    "windows",
+    "macos",
+    "linux"
+  ],
+  "author": "temotee2103",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/temotee2103/dsh-swoop.git"
+  },
+  "homepage": "https://github.com/temotee2103/dsh-swoop#readme",
+  "bugs": {
+    "url": "https://github.com/temotee2103/dsh-swoop/issues"
+  }
+}

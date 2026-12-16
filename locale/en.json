@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Swoop",
+    "description": "Real-time computer use: it watches your screen continuously and drives mouse and keyboard from a typed or spoken instruction. Works on Windows, macOS and Linux; pauses before risky actions and stops with Esc Esc.",
+    "detail": "docs/DETAIL.md"
+  }
+}
