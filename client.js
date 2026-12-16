@@ -12,6 +12,37 @@ window.__ModuleLoader__.load({
 
     const API = '/api/swoop/';
 
+    const LANG_ZH = typeof navigator !== 'undefined' && String(navigator.language || '').toLowerCase().indexOf('zh') === 0;
+    function t(zh, en) { return LANG_ZH ? zh : en; }
+
+    // ── pure voice helpers (no DOM/React; node self-check extracts this block) ──
+    const STOP_WORDS = ['停', '停下', '停止', '取消', '算了', '不要', '不用了', '别做了'];
+    const DEFAULT_CFG = { vadThreshold: 0.022, endSilenceMs: 1400, minSpeechMs: 350, maxUtteranceMs: 45000, wakeWord: '' };
+    function normText(s) { return String(s == null ? '' : s).replace(/[\s\p{P}]/gu, ''); }
+    function isStopWord(s) { return STOP_WORDS.indexOf(normText(s)) >= 0; }
+    function parseCfg(raw) {
+      const out = Object.assign({}, DEFAULT_CFG);
+      let j;
+      try { j = JSON.parse(raw); } catch (e) { return out; }
+      if (!j || typeof j !== 'object' || Array.isArray(j)) return out;
+      ['vadThreshold', 'endSilenceMs', 'minSpeechMs', 'maxUtteranceMs'].forEach(function (k) {
+        if (typeof j[k] === 'number' && isFinite(j[k])) out[k] = j[k];
+      });
+      if (typeof j.wakeWord === 'string') out.wakeWord = j.wakeWord;
+      return out;
+    }
+    function loadCfg() {
+      let raw = null;
+      try { raw = localStorage.getItem('swoop-settings'); } catch (e) {}
+      return parseCfg(raw);
+    }
+    function hasWakeWord(text, wakeWord) {
+      const w = String(wakeWord == null ? '' : wakeWord).trim().toLowerCase();
+      if (!w) return true;
+      return String(text == null ? '' : text).toLowerCase().indexOf(w) >= 0;
+    }
+    // ── end pure voice helpers ──
+
     function post(path, body) {
       return fetch(API + path, {
         method: 'POST',
@@ -37,10 +68,15 @@ window.__ModuleLoader__.load({
   animation:sw-ring 1.6s ease-out infinite; }
 .sw-orb.ok::before{ border-color:rgba(24,178,107,.55); animation-duration:1.3s; }
 .sw-orb.warn::before{ border-color:rgba(224,138,0,.6); animation-duration:1.1s; }
+.sw-orb.working::before{ border-color:rgba(91,168,255,.22); border-top-color:rgba(170,215,255,.95); border-right-color:rgba(100,170,255,.7); animation:sw-spin 1.05s linear infinite; }
+.sw-orb.ok.working::before{ border-color:rgba(24,178,107,.22); border-top-color:rgba(120,245,180,.95); border-right-color:rgba(40,200,125,.7); }
+.sw-orb.speaking::before{ content:''; position:absolute; inset:-6px; border-radius:50%; border:2px solid rgba(120,190,255,.65); animation:sw-say 1.25s ease-out infinite; }
 .sw-orb.rec{ animation:sw-pulse-rec 1s ease-out infinite; }
 @keyframes sw-breathe{ 0%,100%{ transform:scale(.8); opacity:.7 } 50%{ transform:scale(1.12); opacity:1 } }
 @keyframes sw-ring{ 0%{ transform:scale(.95); opacity:.9 } 100%{ transform:scale(1.55); opacity:0 } }
 @keyframes sw-pulse-rec{ 0%{ box-shadow:0 0 0 0 rgba(255,80,70,.55), 0 10px 34px rgba(60,120,255,.45) } 70%{ box-shadow:0 0 0 22px rgba(255,80,70,0), 0 10px 34px rgba(60,120,255,.45) } 100%{ box-shadow:0 0 0 0 rgba(255,80,70,0), 0 10px 34px rgba(60,120,255,.45) } }
+@keyframes sw-spin{ to{ transform:rotate(360deg); } }
+@keyframes sw-say{ 0%{ transform:scale(.95); opacity:.85; box-shadow:0 0 0 0 rgba(120,190,255,.42); } 100%{ transform:scale(1.9); opacity:0; box-shadow:0 0 0 16px rgba(120,190,255,0); } }
 
 .sw-mode{ position:fixed; inset:0; z-index:80; pointer-events:none; background:transparent; overflow:hidden;
   font:inherit; color:#f2f5fb; animation:sw-in .22s ease both; }
@@ -149,15 +185,15 @@ window.__ModuleLoader__.load({
 .sw-mode button:disabled { cursor:default !important; }
 .sw-mini-status{ position:absolute; transform:translateX(-50%); background:rgba(8,11,18,.72); color:#f2f5fb; font-size:12px; padding:3px 10px; border-radius:12px; white-space:nowrap; pointer-events:none; backdrop-filter:blur(10px); }
 .sw-mini-say{ position:fixed; left:50%; bottom:42px; transform:translateX(-50%); max-width:640px; text-align:center; background:rgba(8,11,18,.74); color:#fff; font-size:15px; line-height:1.45; padding:8px 16px; border-radius:16px; pointer-events:none; z-index:81; backdrop-filter:blur(12px); }
-@media (prefers-reduced-motion: reduce){ .sw-orb, .sw-core, .sw-empty .orb, .sw-ic, .sw-msg, .sw-ring { animation:none !important; } }
+@media (prefers-reduced-motion: reduce){ .sw-orb, .sw-orb::before, .sw-core, .sw-empty .orb, .sw-ic, .sw-msg, .sw-ring { animation:none !important; } }
 `;
 
     const STATUS = {
-      idle: { label: '待命', color: '#8b93a3' },
-      thinking: { label: '正在看屏幕', color: '#5ba8ff' },
-      acting: { label: '正在操作', color: '#3ddc84' },
-      confirming: { label: '等你确认', color: '#ffb020' },
-      error: { label: '出错了', color: '#ff5a4d' },
+      idle: { label: t('待命', 'Idle'), color: '#8b93a3' },
+      thinking: { label: t('正在看屏幕', 'Looking at the screen'), color: '#5ba8ff' },
+      acting: { label: t('正在操作', 'Working'), color: '#3ddc84' },
+      confirming: { label: t('等你确认', 'Waiting for you'), color: '#ffb020' },
+      error: { label: t('出错了', 'Something went wrong'), color: '#ff5a4d' },
     };
     function st(s) { return STATUS[s] || STATUS.idle; }
 
@@ -221,6 +257,7 @@ window.__ModuleLoader__.load({
       const [coolUntil, setCoolUntil] = useState(0);
       const [stage, setStage] = useState(false);
       const [speaking, setSpeaking] = useState(false);
+      const [notice, setNotice] = useState('');
       const [transcriptOpen, setTranscriptOpen] = useState(false);
       const [pos, setPos] = useState(function () {
         try { var v = localStorage.getItem('swoop-orb-x'); if (v != null) return Number(v); } catch (e) {}
@@ -238,6 +275,7 @@ window.__ModuleLoader__.load({
       const lastSentRef = useRef(null);
       const sendTimesRef = useRef([]);
       const discardRef = useRef(null);
+      const noticeTimer = useRef(null);
 
       function addMsg(role, text) {
         const id = ++seq.current;
@@ -257,11 +295,11 @@ window.__ModuleLoader__.load({
           if (ev.type === 'action' && ev.action) addMsg('act', actionLine(ev.action));
           if (ev.type === 'confirm-request') setConfirmReq({ text: ev.confirm });
           if (ev.type === 'ask') { setAsk(ev.question || ''); addMsg('bot', ev.question || ''); if (speakRef.current) speakRef.current(ev.question || ''); }
-          if (ev.type === 'done') { setConfirmReq(null); var doneText = (ev.summary && String(ev.summary).trim()) ? String(ev.summary).trim() : '完成啦'; addMsg('ok', '✓ ' + doneText); if (speakRef.current) speakRef.current(doneText); }
+          if (ev.type === 'done') { setConfirmReq(null); var doneText = (ev.summary && String(ev.summary).trim()) ? String(ev.summary).trim() : t('完成啦', 'Done'); addMsg('ok', '✓ ' + doneText); if (speakRef.current) speakRef.current(doneText); }
           if (ev.type === 'error') { addMsg('err', ev.error || 'error'); }
           if (ev.type === 'confirm') setConfirmReq(null);
-          if (ev.type === 'stop') { setSay(''); setAsk(null); setConfirmReq(null); addMsg('sys', '已停止'); }
-          if (ev.type === 'declined') addMsg('sys', '已取消该动作');
+          if (ev.type === 'stop') { setSay(''); setAsk(null); setConfirmReq(null); addMsg('sys', t('已停止', 'Stopped')); }
+          if (ev.type === 'declined') addMsg('sys', t('已取消该动作', 'Action cancelled'));
         };
         return function () { alive = false; es.close(); };
       }, []);
@@ -328,6 +366,10 @@ window.__ModuleLoader__.load({
         try { localStorage.setItem('swoop-orb-x', String(Math.round(pos))); } catch (e) {}
       }, [pos]);
 
+      useEffect(function () {
+        return function () { if (noticeTimer.current) clearTimeout(noticeTimer.current); };
+      }, []);
+
       const status = snap ? snap.status : 'idle';
       statusRef.current = status;
       const stInfo = st(status);
@@ -354,7 +396,7 @@ window.__ModuleLoader__.load({
         try {
           // one voice at a time: cancel anything already playing or about to play
           if (playingRef.current) { try { playingRef.current.stop(); } catch (e) {} playingRef.current = null; }
-          echoRef.current.push({ n: String(t).replace(/\s+/g, '').replace(/[，。！？,.!?、；;：:]/g, ''), at: Date.now() });
+          echoRef.current.push({ n: normText(t), at: Date.now() });
           if (echoRef.current.length > 10) echoRef.current.shift();
           discardRec();
           const j = await post('speak', { text: t });
@@ -381,6 +423,21 @@ window.__ModuleLoader__.load({
       }, [discardRec]);
       const speakRef = useRef(speak); speakRef.current = speak;
 
+      const stopSpeaking = useCallback(function () {
+        speakSeq.current++;
+        const p = playingRef.current; playingRef.current = null;
+        if (p) { try { p.stop(); } catch (e) {} }
+        setSpeaking(false);
+      }, []);
+
+      const triggerStop = useCallback(function () {
+        post('stop');
+        stopSpeaking();
+        setNotice(t('已停止', 'Stopped'));
+        if (noticeTimer.current) clearTimeout(noticeTimer.current);
+        noticeTimer.current = setTimeout(function () { noticeTimer.current = null; setNotice(''); }, 1500);
+      }, [stopSpeaking]);
+
       const finalizeRec = useRef(null);
 
       const stopRec = useCallback(async function () {
@@ -395,12 +452,14 @@ window.__ModuleLoader__.load({
         const j = await post('voice', { wav: bytesToBase64(wav), language: 'auto' });
         if (!(j && j.ok && j.text)) {
           if (j && j.ok) { /* silence / nothing heard — just keep listening */ }
-          else { addMsg('err', (j && j.error) || '语音识别失败'); setCoolUntil(Date.now() + 3000); }
+          else { addMsg('err', (j && j.error) || t('语音识别失败', 'Speech recognition failed')); setCoolUntil(Date.now() + 3000); }
           return;
         }
         const text = String(j.text).trim();
-        const norm = function (t) { return String(t || '').replace(/\s+/g, '').replace(/[，。！？,.!?、；;：:]/g, ''); };
-        const nt = norm(text);
+        const nt = normText(text);
+        // stop words never reach the model: stop the task and hush TTS right away
+        if (isStopWord(text)) { triggerStop(); return; }
+        if (!hasWakeWord(text, r.cfg && r.cfg.wakeWord)) return;
         const now = Date.now();
         // echo guard: ignore what TTS just said
         if (echoRef.current.some(function (x) { return now - x.at < 15000 && x.n && (x.n.indexOf(nt) >= 0 || nt.indexOf(x.n) >= 0); })) return;
@@ -409,11 +468,11 @@ window.__ModuleLoader__.load({
         // runaway guard
         sendTimesRef.current.push(now);
         sendTimesRef.current = sendTimesRef.current.filter(function (t) { return now - t < 20000; });
-        if (sendTimesRef.current.length > 3) { addMsg('sys', '检测到重复触发，暂停 8 秒后继续听'); sendTimesRef.current = []; setCoolUntil(Date.now() + 8000); return; }
+        if (sendTimesRef.current.length > 3) { addMsg('sys', t('检测到重复触发，暂停 8 秒后继续听', 'Repeated triggers detected — pausing for 8 seconds')); sendTimesRef.current = []; setCoolUntil(Date.now() + 8000); return; }
         lastSentRef.current = { text: nt, at: now };
         // barge-in: if Swoop is busy the engine replaces its task at the next step
         sendTextRef.current(text);
-      }, []);
+      }, [triggerStop]);
       finalizeRec.current = stopRec;
 
       const sendText = useCallback(function (text0) {
@@ -428,6 +487,7 @@ window.__ModuleLoader__.load({
 
       const startRec = useCallback(async function () {
         if (recRef.current) return;
+        const cfg = loadCfg();
         try {
           const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
           const AC = window.AudioContext || window.webkitAudioContext;
@@ -435,7 +495,7 @@ window.__ModuleLoader__.load({
           const src = ac.createMediaStreamSource(stream);
           const proc = ac.createScriptProcessor(4096, 1, 1);
           const chunks = [];
-          const rec = { stream: stream, ac: ac, src: src, proc: proc, chunks: chunks, rate: ac.sampleRate,
+          const rec = { stream: stream, ac: ac, src: src, proc: proc, chunks: chunks, rate: ac.sampleRate, cfg: cfg,
             vad: { speaking: false, lastVoice: 0, startAt: Date.now(), lastLevel: 0 } };
           proc.onaudioprocess = function (e) {
             const buf = e.inputBuffer.getChannelData(0);
@@ -445,7 +505,7 @@ window.__ModuleLoader__.load({
             const rms = Math.sqrt(sum / (buf.length / 2));
             const now = Date.now();
             const v = rec.vad;
-            if (rms > 0.022) {
+            if (rms > cfg.vadThreshold) {
               v.loud = (v.loud || 0) + 1;
               if (!v.speaking && v.loud >= 3) { v.speaking = true; v.speechStart = now; }
               v.lastVoice = now;
@@ -454,15 +514,15 @@ window.__ModuleLoader__.load({
               v.lastLevel = now;
               setLevel(Math.min(1, rms * 9));
             }
-            if (v.speaking && now - v.lastVoice > 1400) { finalizeRec.current && finalizeRec.current(); return; }
-            if (v.speaking && now - v.startAt > 45000) { finalizeRec.current && finalizeRec.current(); }
+            if (v.speaking && now - v.lastVoice > cfg.endSilenceMs) { finalizeRec.current && finalizeRec.current(); return; }
+            if (v.speaking && now - v.startAt > cfg.maxUtteranceMs) { finalizeRec.current && finalizeRec.current(); }
             if (!v.speaking && now - v.startAt > 20000) { discardRef.current && discardRef.current(); }
           };
           src.connect(proc); proc.connect(ac.destination);
           recRef.current = rec;
           setRecording(true);
         } catch (err) {
-          addMsg('err', '无法使用麦克风：' + (err && err.message ? err.message : err));
+          addMsg('err', t('无法使用麦克风：', 'Cannot use microphone: ') + (err && err.message ? err.message : err));
           setCoolUntil(Date.now() + 5000);
         }
       }, []);
@@ -483,10 +543,11 @@ window.__ModuleLoader__.load({
         else { setVoiceOff(false); startRec(); }
       }, [startRec, stopRec]);
 
-      const orbClass = 'sw-orb' + (recording ? ' rec' : '') + (status === 'thinking' ? ' busy' : '') + (status === 'acting' ? ' busy ok' : '') + (status === 'confirming' ? ' busy warn' : '');
+      const working = !speaking && (status === 'thinking' || status === 'acting');
+      const orbClass = 'sw-orb' + (recording ? ' rec' : '') + (status === 'thinking' ? ' busy' : '') + (status === 'acting' ? ' busy ok' : '') + (status === 'confirming' ? ' busy warn' : '') + (working ? ' working' : '') + (speaking ? ' speaking' : '');
 
       const orb = h('button', {
-        type: 'button', className: orbClass, 'aria-label': 'Swoop', title: '点击进入 Swoop Mode · 拖动可移动',
+        type: 'button', className: orbClass, 'aria-label': 'Swoop', title: t('点击进入 Swoop Mode · 拖动可移动', 'Click for Swoop Mode · drag to move'),
         onPointerDown: function (e) {
           if (e.button !== 0) return;
           dragRef.current = { offset: e.clientX - pos, start: pos, last: pos };
@@ -504,15 +565,15 @@ window.__ModuleLoader__.load({
       }
 
       const confirmCard = confirmReq ? h('div', { className: 'sw-confirm' },
-        h('div', { className: 't' }, '下一步要执行：' + confirmReq.text),
+        h('div', { className: 't' }, t('下一步要执行：', 'About to run: ') + confirmReq.text),
         h('div', { className: 'row' },
-          h('button', { type: 'button', className: 'sw-btn go', onClick: function () { post('confirm', { allow: true }); setConfirmReq(null); } }, '执行'),
-          h('button', { type: 'button', className: 'sw-btn', onClick: function () { post('confirm', { allow: false }); setConfirmReq(null); } }, '不要')
+          h('button', { type: 'button', className: 'sw-btn go', onClick: function () { post('confirm', { allow: true }); setConfirmReq(null); } }, t('执行', 'Run')),
+          h('button', { type: 'button', className: 'sw-btn', onClick: function () { post('confirm', { allow: false }); setConfirmReq(null); } }, t('不要', 'Cancel'))
         )
       ) : null;
 
-      const statusText = speaking ? 'Swoop 正在说…' : recording ? '在听…' : voiceOff ? '麦克风已关，点浮球开' : (active ? stInfo.label : '说句话就行…');
-      const lineText = ask ? ('需要你：' + ask) : (error ? ('错误：' + error) : (say && !active ? '“' + say + '”' : ''));
+      const statusText = speaking ? t('Swoop 正在说…', 'Speaking…') : recording ? t('在听…', 'Listening…') : voiceOff ? t('麦克风已关，点浮球开', 'Mic off — click the orb') : (active ? stInfo.label : t('说句话就行…', 'Say something…'));
+      const lineText = notice ? notice : (ask ? (t('需要你：', 'Input needed: ') + ask) : (error ? (t('错误：', 'Error: ') + error) : (say && !active ? '“' + say + '”' : '')));
 
       return h('div', { className: 'sw-root', style: { zIndex: 80, pointerEvents: 'none' } },
         h('style', null, CSS),

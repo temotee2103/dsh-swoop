@@ -30,6 +30,17 @@ it watches your screen, listens to you, and drives the mouse and keyboard for yo
 
 ---
 
+## What's new in v0.11
+
+- **Multi-action replies** — one model reply may return `{"actions":[…]} `; the whole batch runs in a single step (no extra model round-trip per click). Single-action replies still work.
+- **Wait for the screen to settle** — after click/type/key/scroll/drag/paste the engine polls the frame up to 900 ms until it changes, instead of a fixed sleep; an unchanged frame is re-captured twice before asking the model again.
+- **New actions**: `drag` (press → linear move → release), `paste` (Unicode clipboard + paste chord), `hover`.
+- **Voice** — say **停 / 停下 / 停止 / 取消 / 算了 / 不要 / 不用了 / 别做了** to stop the task instantly (no model call) and cut off the TTS that is playing. Optional wake word and VAD tuning via `localStorage['swoop-settings']`: `{"wakeWord":"swoop","vadThreshold":0.022,"endSilenceMs":1400,"minSpeechMs":350,"maxUtteranceMs":45000}`.
+- **English / Chinese UI** — interface strings follow the browser language (zh → 中文, otherwise English).
+- **Orb motion** — listening / working / speaking animations, reduced-motion aware.
+- **Planner hint** — optional `"plan"` field in the same JSON reply (never spoken).
+- **Tests** — `node --test tests/` → 30 engine tests: JSON extraction, action batches, coordinate mapping, settle polling, brakes, interrupts.
+
 ## The feel: click → talk → done → it talks once
 
 1. **Click the orb.** That's the only button. Swoop Mode turns on and starts listening (`在听…`).
@@ -189,6 +200,8 @@ git clone https://github.com/temotee2103/dsh-swoop
 
 ## Limits
 
+- **drag / paste are new (v0.11)**: the bridge code is exercised with pure tests and mocked OS backends only — not yet on a real desktop; treat as beta.
+- **Voice stop-words need a transcript**: while TTS is speaking the mic is paused (echo guard), so saying “停” over a playing reply is usually not captured — press `Esc Esc` or click the orb to stop. English “stop/cancel” are not in the stop-word list yet.
 - **Turn-based, not model-native streaming.** Each step = one screenshot → one model call → one action. On `deepseek-flash` a step takes roughly 1.5–4 s (measured); a task is a handful of steps. This is the structural gap versus Skydive's continuous video/audio stream — see Roadmap.
 - **Voice is segment-based**: speech is sent after 1.4 s of silence; there is no live partial transcript and barge-in replaces the task at the next step boundary (an in-flight action finishes first).
 - **One screen**, no multi-monitor or drag support; mouse is not hidden; no window targeting.

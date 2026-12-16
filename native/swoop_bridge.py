@@ -5,7 +5,7 @@ Request : {"id": 1, "op": "capture", "maxWidth": 1400, "quality": 72}
 Response: {"id": 1, "ok": true, "w": 1400, "h": 933, "sw": 3120, "sh": 2080,
            "mime": "image/jpeg", "data": "<base64>"}
 
-Ops: capture, cursor, move, click, scroll, type, key, ping.
+Ops: capture, cursor, move, hover, drag, click, scroll, type, key, paste, ping.
 Capabilities are reported once at start: {"ready": true, "platform": "win32", ...}.
 
 Why Python: it is the one runtime that exists on Windows, macOS and Linux and
@@ -20,6 +20,7 @@ import os
 import subprocess
 import shutil
 import time
+import math
 
 PLATFORM = sys.platform
 OS_NAME = "windows" if PLATFORM.startswith("win") else ("macos" if PLATFORM == "darwin" else "linux")
@@ -133,6 +134,59 @@ def capture(max_width=1400, quality=72, grid=False):
 
 # ───────────────────────────── input ─────────────────────────────
 
+DRAG_MIN_MS = 50
+DRAG_MAX_MS = 3000
+DRAG_DEFAULT_MS = 500
+
+
+def _num(value, name):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError("%s must be a number" % name)
+    value = float(value)
+    if not math.isfinite(value):
+        raise ValueError("%s must be finite" % name)
+    return value
+
+
+def parse_point(req):
+    if req.get("x") is None or req.get("y") is None:
+        raise ValueError("hover needs x and y")
+    return _num(req["x"], "x"), _num(req["y"], "y")
+
+
+def parse_drag(req):
+    for k in ("x1", "y1", "x2", "y2"):
+        if req.get(k) is None:
+            raise ValueError("drag needs x1, y1, x2, y2")
+    x1, y1, x2, y2 = (_num(req[k], k) for k in ("x1", "y1", "x2", "y2"))
+    d = req.get("duration")
+    if d is None:
+        duration = DRAG_DEFAULT_MS
+    else:
+        duration = int(max(DRAG_MIN_MS, min(DRAG_MAX_MS, round(_num(d, "duration")))))
+    return x1, y1, x2, y2, duration
+
+
+def parse_paste(req):
+    text = req.get("text")
+    if not isinstance(text, str):
+        raise ValueError("paste needs text (string)")
+    return text
+
+
+def drag_plan(duration_ms):
+    """Steps and delay per step (seconds) for a drag lasting about duration_ms."""
+    steps = max(8, int(duration_ms / 20))
+    return steps, duration_ms / 1000.0 / steps
+
+
+def drag_path(x1, y1, x2, y2, steps):
+    """Linear drag points; the last one is exactly the end point."""
+    for i in range(1, steps + 1):
+        t = i / float(steps)
+        yield int(round(x1 + (x2 - x1) * t)), int(round(y1 + (y2 - y1) * t))
+
+
 def _win_input():
     import ctypes
     # Without per-monitor DPI awareness SetCursorPos receives logical pixels while
@@ -217,7 +271,72 @@ def _win_input():
         u.GetCursorPos(ctypes.byref(pt))
         return pt.x, pt.y
 
-    return {"move": move, "click": click, "scroll": scroll, "type": type_text, "key": key, "cursor": cursor}
+    def drag(x1, y1, x2, y2, duration_ms=DRAG_DEFAULT_MS):
+        move(x1, y1)
+        u.mouse_event(0x0002, 0, 0, 0, 0)  # left button down
+        try:
+            steps, delay = drag_plan(duration_ms)
+            for px, py in drag_path(x1, y1, x2, y2, steps):
+                move(px, py)
+                time.sleep(delay)
+        finally:
+            u.mouse_event(0x0004, 0, 0, 0, 0)  # left button up, even if a step failed
+
+    def clipboard_set(text):
+        # 64-bit safe signatures: HANDLE / HGLOBAL / LPVOID are pointers.
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        user32.OpenClipboard.argtypes = [ctypes.c_void_p]
+        user32.OpenClipboard.restype = ctypes.c_int
+        user32.EmptyClipboard.argtypes = []
+        user32.EmptyClipboard.restype = ctypes.c_int
+        user32.SetClipboardData.argtypes = [ctypes.c_uint, ctypes.c_void_p]
+        user32.SetClipboardData.restype = ctypes.c_void_p
+        user32.CloseClipboard.argtypes = []
+        user32.CloseClipboard.restype = ctypes.c_int
+        k32.GlobalAlloc.argtypes = [ctypes.c_uint, ctypes.c_size_t]
+        k32.GlobalAlloc.restype = ctypes.c_void_p
+        k32.GlobalLock.argtypes = [ctypes.c_void_p]
+        k32.GlobalLock.restype = ctypes.c_void_p
+        k32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+        k32.GlobalUnlock.restype = ctypes.c_int
+        k32.GlobalFree.argtypes = [ctypes.c_void_p]
+        k32.GlobalFree.restype = ctypes.c_void_p
+        for _ in range(10):
+            if user32.OpenClipboard(None):
+                break
+            time.sleep(0.02)
+        else:
+            raise OSError("OpenClipboard failed (winerror %d)" % ctypes.get_last_error())
+        h = None
+        try:
+            if not user32.EmptyClipboard():
+                raise OSError("EmptyClipboard failed (winerror %d)" % ctypes.get_last_error())
+            data = (str(text) + "\0").encode("utf-16-le", "surrogatepass")
+            h = k32.GlobalAlloc(0x0002, len(data))  # GMEM_MOVEABLE
+            if not h:
+                raise OSError("GlobalAlloc failed (winerror %d)" % ctypes.get_last_error())
+            p = k32.GlobalLock(h)
+            if not p:
+                raise OSError("GlobalLock failed (winerror %d)" % ctypes.get_last_error())
+            try:
+                ctypes.memmove(p, data, len(data))
+            finally:
+                k32.GlobalUnlock(h)
+            if not user32.SetClipboardData(13, h):  # CF_UNICODETEXT
+                raise OSError("SetClipboardData failed (winerror %d)" % ctypes.get_last_error())
+            h = None  # clipboard owns the block now
+        finally:
+            if h:
+                k32.GlobalFree(h)
+            user32.CloseClipboard()
+
+    def paste(text):
+        clipboard_set(text)
+        key("ctrl+v")
+
+    return {"move": move, "click": click, "scroll": scroll, "type": type_text, "key": key, "cursor": cursor,
+            "drag": drag, "paste": paste}
 
 
 def _mac_input():
@@ -225,6 +344,17 @@ def _mac_input():
         import Quartz
     except Exception:
         Quartz = None
+
+    _KC = {"a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9,
+           "b": 11, "q": 12, "w": 13, "e": 14, "r": 15, "y": 16, "t": 17, "1": 18, "2": 19, "3": 20,
+           "4": 21, "6": 22, "5": 23, "=": 24, "9": 25, "7": 26, "-": 27, "8": 28, "0": 29, "]": 30,
+           "o": 31, "u": 32, "[": 33, "i": 34, "p": 35, "enter": 36, "l": 37, "j": 38, "'": 39,
+           "k": 40, ";": 41, "\\": 42, ",": 43, "/": 44, "n": 45, "m": 46, ".": 47, "tab": 48, "space": 49,
+           "`": 50, "backspace": 51, "esc": 53, "delete": 117, "home": 115, "end": 119,
+           "pageup": 116, "pagedown": 121, "left": 123, "right": 124, "down": 125, "up": 126}
+
+    def copy_clipboard(text):
+        subprocess.run(["pbcopy"], input=str(text).encode("utf-8"), check=True, timeout=15)
 
     if Quartz is not None:
         def move(x, y):
@@ -252,13 +382,6 @@ def _mac_input():
             ev = Quartz.CGEventCreateScrollWheelEvent(None, Quartz.kCGScrollEventUnitLine, 1, int(dy / 100.0) or (1 if dy > 0 else -1))
             Quartz.CGEventPost(Quartz.kCGHIDEventTap, ev)
 
-        _KC = {"a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9,
-               "b": 11, "q": 12, "w": 13, "e": 14, "r": 15, "y": 16, "t": 17, "1": 18, "2": 19, "3": 20,
-               "4": 21, "6": 22, "5": 23, "=": 24, "9": 25, "7": 26, "-": 27, "8": 28, "0": 29, "]": 30,
-               "o": 31, "u": 32, "[": 33, "i": 34, "p": 35, "enter": 36, "l": 37, "j": 38, "'": 39,
-               "k": 40, ";": 41, "\\": 42, ",": 43, "/": 44, "n": 45, "m": 46, ".": 47, "tab": 48, "space": 49,
-               "`": 50, "backspace": 51, "esc": 53, "delete": 117, "home": 115, "end": 119,
-               "pageup": 116, "pagedown": 121, "left": 123, "right": 124, "down": 125, "up": 126}
         _MOD = {"ctrl": 0x100000, "control": 0x100000, "shift": 0x20000, "alt": 0x80000, "cmd": 0x100000, "meta": 0x100000}
 
         def key(combo):
@@ -299,7 +422,27 @@ def _mac_input():
             loc = Quartz.CGEventGetLocation(Quartz.CGEventCreate(None))
             return loc.x, loc.y
 
-        return {"move": move, "click": click, "scroll": scroll, "type": type_text, "key": key, "cursor": cursor}
+        def drag(x1, y1, x2, y2, duration_ms=DRAG_DEFAULT_MS):
+            def post(kind, x, y):
+                ev = Quartz.CGEventCreateMouseEvent(None, kind, (x, y), Quartz.kCGMouseButtonLeft)
+                Quartz.CGEventPost(Quartz.kCGHIDEventTap, ev)
+
+            move(x1, y1)
+            post(Quartz.kCGEventLeftMouseDown, x1, y1)
+            try:
+                steps, delay = drag_plan(duration_ms)
+                for px, py in drag_path(x1, y1, x2, y2, steps):
+                    post(Quartz.kCGEventLeftMouseDragged, px, py)
+                    time.sleep(delay)
+            finally:
+                post(Quartz.kCGEventLeftMouseUp, x2, y2)
+
+        def paste(text):
+            copy_clipboard(text)
+            key("cmd+v")
+
+        return {"move": move, "click": click, "scroll": scroll, "type": type_text, "key": key, "cursor": cursor,
+                "drag": drag, "paste": paste}
 
     # Fallback: AppleScript via System Events (needs Accessibility permission).
     def osa(script):
@@ -334,7 +477,15 @@ def _mac_input():
     def cursor():
         return -1, -1
 
-    return {"move": move, "click": click, "scroll": scroll, "type": type_text, "key": key, "cursor": cursor}
+    def drag(x1, y1, x2, y2, duration_ms=DRAG_DEFAULT_MS):
+        raise RuntimeError("unsupported on macos without Quartz (pyobjc); drag not sent")
+
+    def paste(text):
+        copy_clipboard(text)
+        key("cmd+v")
+
+    return {"move": move, "click": click, "scroll": scroll, "type": type_text, "key": key, "cursor": cursor,
+            "drag": drag, "paste": paste}
 
 
 def _linux_input():
@@ -344,6 +495,17 @@ def _linux_input():
         if tool is None:
             raise RuntimeError("no input backend: install xdotool (X11) or ydotool (Wayland)")
         subprocess.run([tool] + list(args), check=True, timeout=15)
+
+    def copy_clipboard(text, allow_wl=False):
+        data = str(text).encode("utf-8")
+        if allow_wl and shutil.which("wl-copy"):
+            subprocess.run(["wl-copy"], input=data, check=True, timeout=15)
+        elif shutil.which("xclip"):
+            subprocess.run(["xclip", "-selection", "clipboard"], input=data, check=True, timeout=15)
+        elif shutil.which("xsel"):
+            subprocess.run(["xsel", "--clipboard", "--input"], input=data, check=True, timeout=15)
+        else:
+            raise RuntimeError("unsupported on linux: paste needs xclip or xsel" + (" or wl-copy" if allow_wl else ""))
 
     if tool == "xdotool":
         def move(x, y): run("mousemove", str(int(x)), str(int(y)))
@@ -363,6 +525,19 @@ def _linux_input():
             r = subprocess.run(["xdotool", "getmouselocation", "--shell"], stdout=subprocess.PIPE, check=True, timeout=10).stdout.decode()
             d = dict(line.split("=", 1) for line in r.strip().splitlines() if "=" in line)
             return int(d.get("X", -1)), int(d.get("Y", -1))
+        def drag(x1, y1, x2, y2, duration_ms=DRAG_DEFAULT_MS):
+            run("mousemove", "--sync", str(int(x1)), str(int(y1)))
+            run("mousedown", "1")
+            try:
+                steps, delay = drag_plan(duration_ms)
+                for px, py in drag_path(x1, y1, x2, y2, steps):
+                    run("mousemove", "--sync", str(px), str(py))
+                    time.sleep(delay)
+            finally:
+                run("mouseup", "1")
+        def paste(text):
+            copy_clipboard(text)
+            key("ctrl+v")
     else:
         # ydotool (Wayland): minimal subset; text typing not supported there.
         def move(x, y): run("mousemove", "--absolute", "-x", str(int(x)), "-y", str(int(y)))
@@ -376,8 +551,24 @@ def _linux_input():
         def type_text(text): run("type", "--", str(text))
         def key(combo): run("key", str(combo))
         def cursor(): return -1, -1
+        def drag(x1, y1, x2, y2, duration_ms=DRAG_DEFAULT_MS):
+            run("mousemove", "--absolute", "-x", str(int(x1)), "-y", str(int(y1)))
+            run("click", "0x40")  # left button down
+            try:
+                steps, delay = drag_plan(duration_ms)
+                for px, py in drag_path(x1, y1, x2, y2, steps):
+                    run("mousemove", "--absolute", "-x", str(px), "-y", str(py))
+                    time.sleep(delay)
+            finally:
+                run("click", "0x80")  # left button up
+        def paste(text):
+            if tool is None:
+                raise RuntimeError("no input backend: install xdotool (X11) or ydotool (Wayland)")
+            copy_clipboard(text, allow_wl=True)
+            key("ctrl+v")
 
-    return {"move": move, "click": click, "scroll": scroll, "type": type_text, "key": key, "cursor": cursor}
+    return {"move": move, "click": click, "scroll": scroll, "type": type_text, "key": key, "cursor": cursor,
+            "drag": drag, "paste": paste}
 
 
 def make_input():
@@ -389,6 +580,11 @@ def make_input():
 
 
 def main():
+    try:
+        sys.stdin.reconfigure(encoding="utf-8", errors="replace")
+        sys.stdout.reconfigure(encoding="utf-8")
+    except Exception:
+        pass
     try:
         inp = make_input()
     except Exception as e:  # pragma: no cover - surfaced to the Host
@@ -407,6 +603,9 @@ def main():
         except Exception as e:
             out({"ok": False, "error": "bad json: %s" % e})
             continue
+        if not isinstance(req, dict):
+            out({"ok": False, "error": "bad request: expected a JSON object"})
+            continue
         rid = req.get("id")
         op = req.get("op")
         try:
@@ -419,6 +618,14 @@ def main():
                 res = {"x": x, "y": y}
             elif op == "move":
                 inp["move"](req["x"], req["y"]); res = {"ok": True}
+            elif op == "hover":
+                x, y = parse_point(req)
+                inp["move"](x, y); res = {"ok": True}
+            elif op == "drag":
+                x1, y1, x2, y2, duration = parse_drag(req)
+                inp["drag"](x1, y1, x2, y2, duration); res = {"ok": True}
+            elif op == "paste":
+                inp["paste"](parse_paste(req)); res = {"ok": True}
             elif op == "click":
                 inp["click"](req.get("x"), req.get("y"), req.get("button", "left"), req.get("count", 1)); res = {"ok": True}
             elif op == "scroll":

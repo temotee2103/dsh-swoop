@@ -10,6 +10,12 @@ function dbg(obj) { try { appendFileSync(DEBUG_LOG, JSON.stringify({ t: new Date
 const MAX_STEPS = 24;
 const MAX_SCREENSHOT_WIDTH = 1100;
 const MAX_TASK_MS = 120000;
+const MAX_TOKENS_PER_STEP = 140;
+const SETTLE_ACTIONS = new Set(['click', 'type', 'key', 'scroll', 'drag', 'paste']);
+const SETTLE_MAX_MS = 900;
+const SETTLE_INTERVAL_MS = 120;
+const STALE_RECAP_DELAY_MS = 200;
+const STALE_RECAP_TRIES = 2;
 
 function pickDefaultModel(ctx) {
   try {
@@ -27,13 +33,19 @@ function buildSystem(info, task, note) {
     'You are Swoop inside DeepSeek Harness: you watch the user\'s screen and act on it.',
     'You receive one screenshot per turn. Reply with exactly ONE JSON object and nothing else — no prose before or after it, no code fence.',
     `You see a ${width}×${height} screenshot of a ${screenWidth}×${screenHeight} desktop.`,
-    `Give x/y in the SCREENSHOT's pixel space (0..${width - 1}, 0..${height - 1}) — the host scales them to the real screen for you.`,
+    `Give all coordinates (x, y, x1, y1, x2, y2) in the SCREENSHOT's pixel space (0..${width - 1}, 0..${height - 1}) — the host scales them to the real screen for you.`,
     'The screenshot has a red coordinate grid; the yellow numbers on the top and left edges are pixel coordinates in this image. Use them to read positions precisely.',
     '',
-    'Actions (one per reply):',
+    'You may do several actions in one reply by putting them in order in an "actions" array: {"actions":[{...},{...}]}. The host executes them top to bottom without another model turn; a single action object (as below) still works. Keep each batch short (2-4 actions) and put "done" or "ask" last — nothing after it runs. If a later action depends on what the screen will show (menus, dialogs, focus changes), end the batch there and look at the next screenshot.',
+    'At the start of a task, and whenever your plan changes, include a short one-sentence plan in the optional "plan" field of the same JSON object; later steps may omit it. It is not spoken to the user.',
+    '',
+    'Actions:',
     '  {"say":"short sentence", "action":"click", "x":123, "y":45}      optional "button":"left|right|middle", "count":1|2',
     '  {"say":"...", "action":"move", "x":123, "y":45}',
+    '  {"say":"...", "action":"hover", "x":123, "y":45}',
+    '  {"say":"...", "action":"drag", "x1":123, "y1":45, "x2":300, "y2":200, "duration":500}   press at x1,y1, move to x2,y2, release',
     '  {"say":"...", "action":"type", "text":"..."}',
+    '  {"say":"...", "action":"paste", "text":"..."}                      paste via clipboard (better for long or Unicode text)',
     '  {"say":"...", "action":"key", "keys":"ctrl+l"}                   e.g. Enter, esc, ctrl+shift+t, alt+tab',
     '  {"say":"...", "action":"scroll", "dy":-600}                      negative scrolls down; optional x,y',
     '  {"say":"...", "action":"wait", "ms":600}',
@@ -57,33 +69,79 @@ function buildSystem(info, task, note) {
   ].join('\n') + (note ? '\n\n' + note : '');
 }
 
-function extractJson(text) {
+export function extractJson(text) {
   if (typeof text !== 'string') return null;
   let t = text.trim();
   const fence = t.match(/```(?:json)?\s*([\s\S]*?)```/i);
   if (fence) t = fence[1].trim();
   try { return JSON.parse(t); } catch {}
-  const start = t.indexOf('{');
-  if (start < 0) return null;
-  let depth = 0, inStr = false, esc = false;
-  for (let i = start; i < t.length; i++) {
-    const ch = t[i];
-    if (inStr) {
-      if (esc) esc = false;
-      else if (ch === '\\') esc = true;
-      else if (ch === '"') inStr = false;
-      continue;
-    }
-    if (ch === '"') inStr = true;
-    else if (ch === '{') depth++;
-    else if (ch === '}') {
-      depth--;
-      if (depth === 0) {
-        try { return JSON.parse(t.slice(start, i + 1)); } catch { return null; }
+  // first balanced {...} or [...] in the text, trying whichever opener appears first
+  const starts = [t.indexOf('{'), t.indexOf('[')].filter((i) => i >= 0).sort((a, b) => a - b);
+  for (const start of starts) {
+    const open = t[start];
+    const close = open === '{' ? '}' : ']';
+    let depth = 0, inStr = false, esc = false;
+    for (let i = start; i < t.length; i++) {
+      const ch = t[i];
+      if (inStr) {
+        if (esc) esc = false;
+        else if (ch === '\\') esc = true;
+        else if (ch === '"') inStr = false;
+        continue;
+      }
+      if (ch === '"') inStr = true;
+      else if (ch === open) depth++;
+      else if (ch === close) {
+        depth--;
+        if (depth === 0) {
+          try { return JSON.parse(t.slice(start, i + 1)); } catch { break; }
+        }
       }
     }
   }
   return null;
+}
+
+/**
+ * Turn a parsed model reply into an ordered list of actions, or null when invalid.
+ * Accepts a single action object, {"actions":[...]}, or a top-level array of actions.
+ */
+export function normalizeActions(reply) {
+  if (!reply || typeof reply !== 'object') return null;
+  let list;
+  if (Array.isArray(reply)) list = reply;
+  else if (Object.prototype.hasOwnProperty.call(reply, 'actions')) list = reply.actions;
+  else if (typeof reply.action === 'string' && reply.action.trim()) return [{ ...reply }];
+  else return null;
+  if (!Array.isArray(list) || list.length === 0) return null;
+  const wrapSay = typeof reply.say === 'string' ? reply.say : '';
+  const out = [];
+  for (const item of list) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
+    if (typeof item.action !== 'string' || !item.action.trim()) return null;
+    out.push(wrapSay && typeof item.say !== 'string' ? { ...item, say: wrapSay } : { ...item });
+  }
+  return out;
+}
+
+/** Map a screenshot-space point to real screen pixels. */
+export function mapPoint(x, y, shot) {
+  const sx = shot.screenWidth / shot.width;
+  const sy = shot.screenHeight / shot.height;
+  return { x: Math.round(Number(x) * sx), y: Math.round(Number(y) * sy) };
+}
+
+function sleep(ms, signal) {
+  return new Promise((resolve) => {
+    if (signal?.aborted) return resolve();
+    const onAbort = () => { clearTimeout(timer); resolve(); };
+    const timer = setTimeout(() => { signal?.removeEventListener('abort', onAbort); resolve(); }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+function shotHash(shot) {
+  return createHash('sha1').update(shot.data).digest('hex');
 }
 
 export function createEngine({ ctx, bridge, log }) {
@@ -157,24 +215,59 @@ export function createEngine({ ctx, bridge, log }) {
     return shot;
   }
 
+  /** After an action, poll (same capture options as the step shot so hashes compare) until the frame changes or ~900ms passes. */
+  async function waitForScreenChange(beforeHash, signal) {
+    const deadline = Date.now() + SETTLE_MAX_MS;
+    let hash = null;
+    while (!signal.aborted) {
+      const left = deadline - Date.now();
+      if (left <= 0) break;
+      await sleep(Math.min(SETTLE_INTERVAL_MS, left), signal);
+      if (signal.aborted) break;
+      let s;
+      try { s = await capture({ grid: true }); } catch { break; }
+      hash = shotHash(s);
+      if (hash !== beforeHash) return { changed: true, hash };
+    }
+    return { changed: false, hash };
+  }
+
   async function execute(action, shot, signal) {
-    const sx = shot.screenWidth / shot.width;
-    const sy = shot.screenHeight / shot.height;
-    const X = (v) => Math.round(Number(v) * sx);
-    const Y = (v) => Math.round(Number(v) * sy);
     switch (action.action) {
       case 'click': {
         if (!Number.isFinite(Number(action.x)) || !Number.isFinite(Number(action.y))) throw new Error('click needs x and y');
-        await bridge.request('click', { x: X(action.x), y: Y(action.y), button: action.button || 'left', count: action.count || 1 });
+        const p = mapPoint(action.x, action.y, shot);
+        await bridge.request('click', { x: p.x, y: p.y, button: action.button || 'left', count: action.count || 1 });
         return { ok: true };
       }
       case 'move': {
-        await bridge.request('move', { x: X(action.x), y: Y(action.y) });
+        const p = mapPoint(action.x, action.y, shot);
+        await bridge.request('move', { x: p.x, y: p.y });
+        return { ok: true };
+      }
+      case 'hover': {
+        if (!Number.isFinite(Number(action.x)) || !Number.isFinite(Number(action.y))) throw new Error('hover needs x and y');
+        const p = mapPoint(action.x, action.y, shot);
+        await bridge.request('hover', { x: p.x, y: p.y });
+        return { ok: true };
+      }
+      case 'drag': {
+        if (![action.x1, action.y1, action.x2, action.y2].map(Number).every(Number.isFinite)) throw new Error('drag needs x1, y1, x2, y2');
+        const from = mapPoint(action.x1, action.y1, shot);
+        const to = mapPoint(action.x2, action.y2, shot);
+        const params = { x1: from.x, y1: from.y, x2: to.x, y2: to.y };
+        if (action.duration != null) params.duration = Number(action.duration);
+        await bridge.request('drag', params);
         return { ok: true };
       }
       case 'type': {
         if (typeof action.text !== 'string') throw new Error('type needs text');
         await bridge.request('type', { text: action.text });
+        return { ok: true };
+      }
+      case 'paste': {
+        if (typeof action.text !== 'string') throw new Error('paste needs text');
+        await bridge.request('paste', { text: action.text });
         return { ok: true };
       }
       case 'key': {
@@ -184,7 +277,9 @@ export function createEngine({ ctx, bridge, log }) {
         return { ok: true };
       }
       case 'scroll': {
-        await bridge.request('scroll', { dy: Number(action.dy) || 0, x: action.x != null ? X(action.x) : undefined, y: action.y != null ? Y(action.y) : undefined });
+        const x = action.x != null ? mapPoint(action.x, 0, shot).x : undefined;
+        const y = action.y != null ? mapPoint(0, action.y, shot).y : undefined;
+        await bridge.request('scroll', { dy: Number(action.dy) || 0, x, y });
         return { ok: true };
       }
       case 'wait': {
@@ -202,7 +297,7 @@ export function createEngine({ ctx, bridge, log }) {
     if (!llm) throw new Error('llm service unavailable');
     if (!attachments) throw new Error('attachments service unavailable');
     const imageRef = await attachments.saveImage({ data: shot.data, mediaType: 'image/jpeg', name: 'swoop-screen.jpg' });
-    const prepared = await llm.prepareCall({ provider: sel.provider, model: sel.model, maxTokens: 160 }, signal);
+    const prepared = await llm.prepareCall({ provider: sel.provider, model: sel.model, maxTokens: MAX_TOKENS_PER_STEP }, signal);
     const messages = [
       {
         role: 'user',
@@ -267,6 +362,7 @@ export function createEngine({ ctx, bridge, log }) {
 
     try {
       let prevHash = ''; let unchanged = 0; let lastActKey = ''; let sameAct = 0;
+      let lastSettleUnchanged = false;
       const tTaskStart = Date.now();
       while (!signal.aborted && steps < MAX_STEPS) {
         if (Date.now() - tTaskStart > MAX_TASK_MS) { lastError = '任务超时（' + Math.round((Date.now() - tTaskStart) / 1000) + 's），已停止'; emit('error', { error: lastError }); break; }
@@ -278,9 +374,21 @@ export function createEngine({ ctx, bridge, log }) {
         }
         emit('state', { state: 'thinking', step: steps });
         const tCap0 = Date.now();
-        const shot = await capture({ grid: true });
+        let shot = await capture({ grid: true });
+        let hash = shotHash(shot);
+        // The last action's settle wait saw no change and the frame is still identical: give the UI up to 2 short re-captures before asking the model.
+        if (steps > 1 && hash === prevHash && lastSettleUnchanged) {
+          for (let i = 0; i < STALE_RECAP_TRIES && !signal.aborted; i++) {
+            await sleep(STALE_RECAP_DELAY_MS, signal);
+            if (signal.aborted) break;
+            const s = await capture({ grid: true });
+            const h = shotHash(s);
+            if (h !== hash) { shot = s; hash = h; break; }
+          }
+        }
+        lastSettleUnchanged = false;
+        if (signal.aborted) break;
         const tCap = Date.now() - tCap0;
-        const hash = createHash('sha1').update(shot.data).digest('hex');
         if (steps > 1 && hash === prevHash) unchanged++; else unchanged = 0;
         prevHash = hash;
         if (unchanged >= 4) {
@@ -303,60 +411,80 @@ export function createEngine({ ctx, bridge, log }) {
         }
         const tMod = Date.now() - tMod0;
         lastModelText = result.text;
-        const action = extractJson(result.text);
-        if (!action || typeof action.action !== 'string') {
+        const parsed = extractJson(result.text);
+        const actions = normalizeActions(parsed);
+        if (!actions) {
           lastError = 'model did not return a JSON action';
           lastAction = { action: 'invalid', raw: (result.text || '').slice(0, 400) };
           emit('action', { action: lastAction, say, step: steps });
           // give the model one chance: treat as wait and continue once
-          await new Promise((r) => setTimeout(r, 400));
+          await sleep(400, signal);
           continue;
         }
-        say = typeof action.say === 'string' ? action.say : '';
-        emit('assistant', { say, step: steps });
+        let stopRun = false;
+        // One reply may carry several actions (P1 batching); each runs in order with the same per-action handling as before.
+        for (const action of actions) {
+          if (signal.aborted) break;
+          say = typeof action.say === 'string' ? action.say : '';
+          emit('assistant', { say, step: steps });
 
-        if (action.action === 'done') {
-          summary = action.summary || say || 'done';
-          pending = [];
-          emit('done', { summary });
-          break;
-        }
-        if (action.action === 'ask') {
-          emit('ask', { question: action.question || say });
-          break;
-        }
-
-        lastAction = action;
-        {
-          const actKey = JSON.stringify({ a: action.action, x: action.x, y: action.y, text: action.text, keys: action.keys, dy: action.dy });
-          if (actKey === lastActKey) sameAct++; else sameAct = 0;
-          lastActKey = actKey;
-          dbg({ step: steps, shot: shot.width + 'x' + shot.height, unchanged, action, raw: String(result.text || '').slice(0, 600), say, tCap, tMod, tAct: 0 });
-          if (sameAct >= 3) {
-            lastError = '同一个动作重复了 3 次，已停止（没有进展）';
-            emit('error', { error: lastError });
+          if (action.action === 'done') {
+            summary = action.summary || say || 'done';
+            pending = [];
+            emit('done', { summary });
+            stopRun = true;
             break;
           }
+          if (action.action === 'ask') {
+            emit('ask', { question: action.question || say });
+            stopRun = true;
+            break;
+          }
+
+          lastAction = action;
+          {
+            const actKey = JSON.stringify({ a: action.action, x: action.x, y: action.y, x1: action.x1, y1: action.y1, x2: action.x2, y2: action.y2, duration: action.duration, button: action.button, count: action.count, text: action.text, keys: action.keys, dy: action.dy });
+            if (actKey === lastActKey) sameAct++; else sameAct = 0;
+            lastActKey = actKey;
+            dbg({ step: steps, shot: shot.width + 'x' + shot.height, unchanged, action, raw: String(result.text || '').slice(0, 600), say, tCap, tMod, tAct: 0 });
+            if (sameAct >= 3) {
+              lastError = '同一个动作重复了 3 次，已停止（没有进展）';
+              emit('error', { error: lastError });
+              stopRun = true;
+              break;
+            }
+          }
+          if (action.confirm) {
+            emit('confirm-request', { confirm: String(action.confirm), action });
+            const allow = await waitConfirm(String(action.confirm));
+            if (!allow) { emit('declined', {}); break; } // skip the rest of this batch; the model picks the next step
+          }
+          status = 'acting';
+          emit('state', { state: status, step: steps });
+          let res;
+          const tAct0 = Date.now();
+          try {
+            res = await execute(action, shot, signal);
+          } catch (err) {
+            res = { ok: false, error: String(err?.message || err) };
+            lastError = res.error;
+          }
+          lastAction = { ...action, result: res };
+          dbg({ step: steps, act: action.action, tAct: Date.now() - tAct0, resOk: res && res.ok });
+          emit('action', { action: lastAction, say, step: steps });
+          if (signal.aborted) break;
+          if (SETTLE_ACTIONS.has(action.action)) {
+            // Poll until the frame changes (max ~900ms); if it never does, the unchanged brake decides, no extra wait.
+            const settled = await waitForScreenChange(hash, signal);
+            lastSettleUnchanged = !settled.changed;
+            if (settled.hash) hash = settled.hash;
+            if (signal.aborted) break;
+          } else {
+            lastSettleUnchanged = false;
+            if (action.action) await sleep(60, signal);
+          }
         }
-        if (action.confirm) {
-          emit('confirm-request', { confirm: String(action.confirm), action });
-          const allow = await waitConfirm(String(action.confirm));
-          if (!allow) { emit('declined', {}); continue; }
-        }
-        status = 'acting';
-        emit('state', { state: status, step: steps });
-        let res;
-        const tAct0 = Date.now();
-        try {
-          res = await execute(action, shot, signal);
-        } catch (err) {
-          res = { ok: false, error: String(err?.message || err) };
-          lastError = res.error;
-        }
-        lastAction = { ...action, result: res };
-        dbg({ step: steps, act: action.action, tAct: Date.now() - tAct0, resOk: res && res.ok });
-        emit('action', { action: lastAction, say, step: steps });
-        if (action.action) await new Promise((r) => setTimeout(r, 60));
+        if (stopRun) break;
       }
       if (steps >= MAX_STEPS) { lastError = '达到单次任务步数上限 (' + MAX_STEPS + ')'; emit('error', { error: lastError }); }
     } catch (err) {
