@@ -30,6 +30,16 @@ it watches your screen, listens to you, and drives the mouse and keyboard for yo
 
 ---
 
+## What's new in v0.13 — interrupt while speaking, history & stats, real bridge E2E + CI
+
+<img src="docs/images/settings.jpg" width="520" alt="Settings · Swoop — the sheet scrolled to Interaction and the History block" />
+
+- **English stop words** — `stop`, `stop it`, `cancel`, `never mind`, `forget it`, `abort`, `quiet` now work like the Chinese ones (whole-utterance, case/punctuation-insensitive; "please stop the music" is not treated as a stop).
+- **Interrupt while Swoop is speaking** — the mic stays armed in a *stop-only* mode while TTS plays (higher gate `max(vadThreshold, 0.04)`): say “停” / “stop” to cut off the reply and the task; anything else heard during playback is ignored (never sent to the model). Mode is swapped automatically when speech starts/ends.
+- **History & stats** — every finished task (done ✔ / error ✘, summary/error, task, steps, elapsed, time) is saved to `localStorage['swoop-history']` (last 50). The settings sheet has a **History · 历史** block: today's count, success rate, average time per step, and the 10 most recent tasks. Verified in the real DSH GUI.
+- **Tests / CI** — `tests/bridge.e2e.test.mjs`: spawns the real Python bridge and checks ready/ping/real JPEG capture (FF D8 FF, SOF size)/foreground/monitors/malformed request survival/quit = **7 pass**. `npm test` → **51 pass / 0 fail**. `node scripts/verify.mjs` → 9/9 steps PASS. `.github/workflows/ci.yml` runs on windows/ubuntu/macos latest. `docs/VERIFICATION.md` = tested / mocked / unverified matrix.
+- **Lead fix** — the settings card was vertically mis-centred inside DSH's transformed overlay (bottom half, including History, was cut off by the window). Now `top:76px` + `max-height: calc(100vh - 120px)`, scrollable to the bottom.
+
 ## What's new in v0.12 — settings, smart engine, native extras
 
 - **Settings panel (P0)** — **right-click or double-click the orb** to open **Settings · Swoop** (dark glass sheet inside DSH): General (Enable Swoop, Auto-listen, Speak replies, Memory), Voice (wake word, mic threshold slider 0.008–0.08, end-of-speech silence 600–4000 ms, recognition language), Model (Follow DSH default / Custom provider + model, reasoning effort low/medium/high, max tokens per step), Capture (screenshot width/quality, grid overlay, max steps, task timeout), Interaction (UI language auto/zh/en, reduce motion, orb size 40–96, show status chip). **Save** → `PUT /api/swoop/settings` → `~/.dsh/dsh-swoop-settings.json` (atomic write, survives restarts; invalid values clamped or ignored; unknown keys ignored). `GET /api/swoop/settings` reads; `/status` carries the settings.

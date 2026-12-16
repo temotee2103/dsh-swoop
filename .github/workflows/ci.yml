@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Pillow
+        run: python -m pip install --disable-pip-version-check pillow
+
+      - name: Syntax check (JS)
+        run: node scripts/verify.mjs js
+
+      - name: Compile check (Python bridge)
+        run: python -m py_compile native/swoop_bridge.py
+
+      - name: Unit tests (engine, fake bridge)
+        run: node --test tests/engine.test.mjs
+
+      - name: Bridge e2e (real bridge, read-only ops)
+        run: node --test tests/bridge.e2e.test.mjs

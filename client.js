@@ -33,10 +33,57 @@ window.__ModuleLoader__.load({
     const NUMERIC_SETTING_KEYS = ['vadThreshold', 'endSilenceMs', 'minSpeechMs', 'maxUtteranceMs', 'maxTokensPerStep', 'screenshotWidth', 'screenshotQuality', 'maxSteps', 'taskTimeoutSec', 'noChangeStopSteps', 'sameActionStopCount', 'orbSize'];
 
     // ── pure voice helpers (no DOM/React; node self-check extracts this block) ──
-    const STOP_WORDS = ['停', '停下', '停止', '取消', '算了', '不要', '不用了', '别做了'];
+    const STOP_WORDS = ['停', '停下', '停止', '取消', '算了', '不要', '不用了', '别做了', 'stop', 'stop it', 'cancel', 'never mind', 'forget it', 'abort', 'quiet'].map(normText);
     const DEFAULT_CFG = { vadThreshold: 0.022, endSilenceMs: 1400, minSpeechMs: 350, maxUtteranceMs: 45000, wakeWord: '' };
-    function normText(s) { return String(s == null ? '' : s).replace(/[\s\p{P}]/gu, ''); }
+    function normText(s) { return String(s == null ? '' : s).replace(/[\s\p{P}]/gu, '').toLowerCase(); }
+    // exact whole-utterance match only: "Stop!" yes, "please stop the music" no
     function isStopWord(s) { return STOP_WORDS.indexOf(normText(s)) >= 0; }
+    const HISTORY_KEY = 'swoop-history';
+    const HISTORY_MAX = 50;
+    function loadHistory() {
+      try {
+        const j = JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]');
+        return Array.isArray(j) ? j.filter(function (x) { return x && typeof x === 'object'; }) : [];
+      } catch (e) { return []; }
+    }
+    function pushHistory(entry) {
+      const list = loadHistory();
+      list.push(entry);
+      const out = list.slice(-HISTORY_MAX);
+      try { localStorage.setItem(HISTORY_KEY, JSON.stringify(out)); } catch (e) {}
+      return out;
+    }
+    // stats over the whole history; entries missing elapsedMs/steps are left out of the per-step average
+    function makeSummary(history, now) {
+      const list = Array.isArray(history) ? history.filter(function (x) { return x && typeof x === 'object'; }) : [];
+      const d0 = new Date(typeof now === 'number' ? now : Date.now());
+      let today = 0, ok = 0, elapsed = 0, steps = 0;
+      list.forEach(function (x) {
+        if (x.ok) ok++;
+        const tt = Number(x.t);
+        if (isFinite(tt)) {
+          const d = new Date(tt);
+          if (d.getFullYear() === d0.getFullYear() && d.getMonth() === d0.getMonth() && d.getDate() === d0.getDate()) today++;
+        }
+        const e = Number(x.elapsedMs), s = Number(x.steps);
+        if (x.elapsedMs != null && x.steps != null && isFinite(e) && e >= 0 && isFinite(s) && s > 0) { elapsed += e; steps += s; }
+      });
+      return { total: list.length, today: today, ok: ok, failed: list.length - ok,
+        rate: list.length ? Math.round(ok / list.length * 100) : null,
+        avgStepMs: steps > 0 ? Math.round(elapsed / steps) : null };
+    }
+    function fmtWhen(ts, now) {
+      const n = typeof now === 'number' ? now : Date.now();
+      const x = Number(ts);
+      if (!isFinite(x)) return '';
+      const diff = n - x;
+      if (diff >= 0 && diff < 60000) return t('刚刚', 'just now');
+      if (diff >= 0 && diff < 3600000) { const m = Math.floor(diff / 60000); return t(m + ' 分钟前', m + ' min ago'); }
+      const d = new Date(x), d0 = new Date(n);
+      const hm = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+      if (d.getFullYear() === d0.getFullYear() && d.getMonth() === d0.getMonth() && d.getDate() === d0.getDate()) return hm;
+      return String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0') + ' ' + hm;
+    }
     function parseCfg(raw) {
       const out = Object.assign({}, DEFAULT_CFG);
       let j;
@@ -220,8 +267,8 @@ window.__ModuleLoader__.load({
   background:rgba(10,14,24,.78); color:#f2f5fb; font:inherit; font-size:12px; cursor:pointer; z-index:5; white-space:nowrap; }
 .sw-listen-btn:hover{ background:rgba(255,255,255,.14); }
 .sw-set-backdrop{ position:fixed; inset:0; background:rgba(3,6,12,.45); z-index:89; pointer-events:auto; }
-.sw-set-card{ position:fixed; left:50%; top:50%; transform:translate(-50%,-50%); z-index:90; pointer-events:auto;
-  width:min(460px, calc(100vw - 28px)); max-height:min(84vh, 680px); overflow-y:auto; border-radius:20px; padding:16px 18px 14px;
+.sw-set-card{ position:fixed; left:50%; top:76px; transform:translateX(-50%); z-index:90; pointer-events:auto;
+  width:min(460px, calc(100vw - 28px)); max-height:min(calc(100vh - 120px), 680px); overflow-y:auto; border-radius:20px; padding:16px 18px 14px;
   background:rgba(12,16,26,.86); backdrop-filter:blur(26px) saturate(1.4); -webkit-backdrop-filter:blur(26px);
   border:1px solid rgba(255,255,255,.13); box-shadow:0 28px 80px rgba(0,0,0,.6); color:#f2f5fb; font:inherit; font-size:13px;
   animation:sw-pop .18s ease both; }
@@ -251,6 +298,19 @@ window.__ModuleLoader__.load({
 .sw-set-btn:hover{ background:rgba(255,255,255,.14); }
 .sw-set-btn.primary{ border:none; background:linear-gradient(135deg,#4f9dff,#6a6bff); color:#fff; font-weight:600; }
 .sw-set-btn:disabled{ opacity:.55; cursor:default; }
+.sw-hist-sum{ margin:2px 0 8px; font-size:12px; color:rgba(242,245,251,.65); line-height:1.5; font-variant-numeric:tabular-nums; }
+.sw-hist-empty{ padding:10px 0 4px; font-size:12.5px; color:rgba(242,245,251,.45); }
+.sw-hist-list{ display:flex; flex-direction:column; gap:6px; }
+.sw-hist-item{ padding:8px 10px; border-radius:10px; background:rgba(255,255,255,.05); border:1px solid rgba(255,255,255,.07); }
+.sw-hist-item.fail{ border-color:rgba(255,90,77,.22); background:rgba(255,90,77,.07); }
+.sw-hist-line{ display:flex; align-items:baseline; gap:6px; font-size:12.5px; line-height:1.45; }
+.sw-hist-ic{ flex:none; font-weight:700; color:#5ff0a0; }
+.sw-hist-item.fail .sw-hist-ic{ color:#ff8e84; }
+.sw-hist-main{ flex:1; min-width:0; color:#f2f5fb; word-break:break-word; }
+.sw-hist-when{ flex:none; font-size:11px; color:rgba(242,245,251,.45); white-space:nowrap; font-variant-numeric:tabular-nums; }
+.sw-hist-sub{ margin-top:3px; display:flex; gap:8px; font-size:11px; color:rgba(242,245,251,.5); }
+.sw-hist-task{ flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.sw-hist-meta{ flex:none; font-variant-numeric:tabular-nums; }
 `;
 
     const STATUS = {
@@ -330,6 +390,7 @@ window.__ModuleLoader__.load({
       const [saving, setSaving] = useState(false);
       const [saveNote, setSaveNote] = useState('');
       const [saveErr, setSaveErr] = useState(false);
+      const [history, setHistory] = useState(function () { return loadHistory(); });
       const [pos, setPos] = useState(function () {
         try { var v = localStorage.getItem('swoop-orb-x'); if (v != null) return Number(v); } catch (e) {}
         return Math.round((typeof window !== 'undefined' ? window.innerWidth : 1200) / 2 - 29);
@@ -345,6 +406,8 @@ window.__ModuleLoader__.load({
       const echoRef = useRef([]);
       const lastSentRef = useRef(null);
       const sendTimesRef = useRef([]);
+      const lastTaskRef = useRef('');
+      const taskActiveRef = useRef(false);
       const discardRef = useRef(null);
       const noticeTimer = useRef(null);
       const sheetOpenRef = useRef(false);
@@ -415,10 +478,23 @@ window.__ModuleLoader__.load({
           if (ev.type === 'action' && ev.action) addMsg('act', actionLine(ev.action));
           if (ev.type === 'confirm-request') setConfirmReq({ text: ev.confirm });
           if (ev.type === 'ask') { setAsk(ev.question || ''); addMsg('bot', ev.question || ''); if (speakRef.current) speakRef.current(ev.question || ''); }
-          if (ev.type === 'done') { setConfirmReq(null); var doneText = (ev.summary && String(ev.summary).trim()) ? String(ev.summary).trim() : t('完成啦', 'Done'); addMsg('ok', '✓ ' + doneText); if (speakRef.current) speakRef.current(doneText); }
-          if (ev.type === 'error') { addMsg('err', ev.error || 'error'); }
+          if (ev.type === 'done') {
+            setConfirmReq(null);
+            var doneText = (ev.summary && String(ev.summary).trim()) ? String(ev.summary).trim() : t('完成啦', 'Done');
+            addMsg('ok', '✓ ' + doneText);
+            taskActiveRef.current = false;
+            setHistory(pushHistory({ t: Date.now(), task: lastTaskRef.current, summary: doneText, ok: true, steps: ev.stats?.steps, elapsedMs: ev.stats?.elapsedMs }));
+            if (speakRef.current) speakRef.current(doneText);
+          }
+          if (ev.type === 'error') {
+            addMsg('err', ev.error || 'error');
+            if (taskActiveRef.current) {
+              taskActiveRef.current = false;
+              setHistory(pushHistory({ t: Date.now(), task: lastTaskRef.current, ok: false, error: ev.error || '', steps: ev.stats?.steps }));
+            }
+          }
           if (ev.type === 'confirm') setConfirmReq(null);
-          if (ev.type === 'stop') { setSay(''); setAsk(null); setConfirmReq(null); addMsg('sys', t('已停止', 'Stopped')); }
+          if (ev.type === 'stop') { taskActiveRef.current = false; setSay(''); setAsk(null); setConfirmReq(null); addMsg('sys', t('已停止', 'Stopped')); }
           if (ev.type === 'declined') addMsg('sys', t('已取消该动作', 'Action cancelled'));
         };
         return function () { alive = false; es.close(); };
@@ -596,6 +672,11 @@ window.__ModuleLoader__.load({
         }
         const text = String(j.text).trim();
         const nt = normText(text);
+        // speaking-time mic is stop-only: echo/noise/commands are dropped before wake/echo/dup guards
+        if (r.stopOnly) {
+          if (isStopWord(text)) triggerStop();
+          return;
+        }
         // stop words never reach the model: stop the task and hush TTS right away
         if (isStopWord(text)) { triggerStop(); return; }
         if (!hasWakeWord(text, r.cfg && r.cfg.wakeWord)) return;
@@ -617,6 +698,8 @@ window.__ModuleLoader__.load({
       const sendText = useCallback(function (text0) {
         const text = String(text0 == null ? input : text0).trim();
         if (!text) return;
+        lastTaskRef.current = text;
+        taskActiveRef.current = true;
         setInput(''); setConfirmReq(null); setAsk(null);
         addMsg('user', text);
         post('command', { text: text });
@@ -624,7 +707,7 @@ window.__ModuleLoader__.load({
       const sendTextRef = useRef(sendText);
       sendTextRef.current = sendText;
 
-      const startRec = useCallback(async function () {
+      const startRec = useCallback(async function (stopOnly) {
         if (recRef.current || !uiRef.current.enabled) return;
         const cfg = loadCfg(remoteRef.current);
         try {
@@ -635,6 +718,7 @@ window.__ModuleLoader__.load({
           const proc = ac.createScriptProcessor(4096, 1, 1);
           const chunks = [];
           const rec = { stream: stream, ac: ac, src: src, proc: proc, chunks: chunks, rate: ac.sampleRate, cfg: cfg,
+            stopOnly: !!stopOnly,
             vad: { speaking: false, lastVoice: 0, startAt: Date.now(), lastLevel: 0 } };
           proc.onaudioprocess = function (e) {
             const buf = e.inputBuffer.getChannelData(0);
@@ -644,7 +728,9 @@ window.__ModuleLoader__.load({
             const rms = Math.sqrt(sum / (buf.length / 2));
             const now = Date.now();
             const v = rec.vad;
-            if (rms > cfg.vadThreshold) {
+            // while Swoop is speaking, a higher gate keeps TTS echo from re-arming the take constantly
+            const gate = rec.stopOnly ? Math.max(cfg.vadThreshold, 0.04) : cfg.vadThreshold;
+            if (rms > gate) {
               v.loud = (v.loud || 0) + 1;
               if (!v.speaking) {
                 if (v.loud === 1) v.firstLoudAt = now;
@@ -682,17 +768,21 @@ window.__ModuleLoader__.load({
       useEffect(function () {
         if (!mode || !enabled) return undefined;
         if (!ui.autoListen) return undefined;
-        if (voiceOff || speaking) return undefined;
-        if (recRef.current) return undefined;
+        if (voiceOff) return undefined;
+        // one mic take at a time: normal when idle, stopOnly while Swoop speaks; swap it on state change
+        if (recRef.current) {
+          if (!!recRef.current.stopOnly !== !!speaking) discardRec();
+          else return undefined;
+        }
         const wait = Math.max(400, (coolUntil || 0) - Date.now());
-        const t = setTimeout(function () { if (!recRef.current) startRec(); }, wait);
+        const t = setTimeout(function () { if (!recRef.current) startRec(!!speaking); }, wait);
         return function () { clearTimeout(t); };
-      }, [mode, enabled, ui.autoListen, voiceOff, speaking, status, recording, coolUntil, startRec]);
+      }, [mode, enabled, ui.autoListen, voiceOff, speaking, status, recording, coolUntil, startRec, discardRec]);
 
       const toggleMic = useCallback(function () {
         if (!uiRef.current.enabled) return;
         if (recRef.current) { stopRec(); setVoiceOff(true); }
-        else { setVoiceOff(false); startRec(); }
+        else { setVoiceOff(false); startRec(false); }
       }, [startRec, stopRec]);
 
       const saveSettings = useCallback(function () {
@@ -748,6 +838,8 @@ window.__ModuleLoader__.load({
             h('input', { type: 'range', min: min, max: max, step: step, value: isFinite(v) ? v : min, onChange: function (e) { updateDraft(key, Number(e.target.value)); } }),
             h('span', { className: 'sw-set-val' }, fmt ? fmt(v) : String(v))));
       }
+      const histSum = makeSummary(history);
+      const histRecent = history.slice(-10).reverse();
       const sheet = sheetOpen && draft ? h('div', { className: 'sw-set-root' },
         h('div', { className: 'sw-set-backdrop', onClick: closeSettings }),
         h('div', { className: 'sw-set-card', role: 'dialog', 'aria-modal': 'true', 'aria-label': t('设置', 'Settings') },
@@ -780,6 +872,31 @@ window.__ModuleLoader__.load({
           checkRow(t('减弱动画', 'Reduce motion'), 'reduceMotion'),
           rangeRow(t('浮球大小', 'Orb size'), 'orbSize', 40, 96, 1, function (v) { return v + ' px'; }),
           checkRow(t('状态标签', 'Status chip'), 'showStatusChip'),
+          h('div', { className: 'sw-set-group' }, t('历史 · History', 'History · 历史')),
+          h('div', { className: 'sw-hist-sum' },
+            t('今日 ', 'Today ') + histSum.today + t(' 次', '') + ' · ' +
+            t('成功率 ', 'Success ') + (histSum.rate == null ? '—' : histSum.rate + '%') + ' · ' +
+            t('平均每步 ', 'Avg/step ') + (histSum.avgStepMs == null ? '—' : (histSum.avgStepMs / 1000).toFixed(2) + 's')),
+          histRecent.length === 0
+            ? h('div', { className: 'sw-hist-empty' }, t('暂无任务记录', 'No tasks yet'))
+            : h('div', { className: 'sw-hist-list' }, histRecent.map(function (x, i) {
+                const ok = !!x.ok;
+                const main = ok ? (x.summary || '') : (x.error || '');
+                const task = String(x.task == null ? '' : x.task);
+                const taskShort = task.length > 40 ? task.slice(0, 40) + '…' : task;
+                const hasSteps = x.steps != null && isFinite(Number(x.steps));
+                const hasMs = x.elapsedMs != null && isFinite(Number(x.elapsedMs));
+                const meta = (hasSteps ? Number(x.steps) + t(' 步', ' steps') : '') +
+                  (hasSteps && hasMs ? ' · ' : '') + (hasMs ? (Math.max(0, Number(x.elapsedMs)) / 1000).toFixed(1) + 's' : '');
+                return h('div', { key: (x.t || 0) + '-' + i, className: 'sw-hist-item' + (ok ? '' : ' fail') },
+                  h('div', { className: 'sw-hist-line' },
+                    h('span', { className: 'sw-hist-ic' }, ok ? '✓' : '✗'),
+                    h('span', { className: 'sw-hist-main' }, main),
+                    h('span', { className: 'sw-hist-when' }, fmtWhen(x.t, Date.now()))),
+                  (taskShort || meta) ? h('div', { className: 'sw-hist-sub' },
+                    h('span', { className: 'sw-hist-task' }, taskShort),
+                    meta ? h('span', { className: 'sw-hist-meta' }, meta) : null) : null);
+              })),
           h('div', { className: 'sw-set-foot' },
             h('span', { className: 'sw-set-note' + (saveErr ? ' err' : '') }, saveNote === '__saved__' ? t('已保存', 'Saved') : saveNote),
             h('button', { type: 'button', className: 'sw-set-btn', onClick: closeSettings }, t('取消', 'Cancel')),
