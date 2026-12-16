@@ -15,7 +15,10 @@ it watches your screen continuously, understands typed or spoken instructions, a
 [![Platforms](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-3ddc84?style=flat-square)](#platform-backends)
 [![DSH](https://img.shields.io/badge/DSH-%E2%89%A50.2.1--rc.2-7c6bff?style=flat-square)](https://github.com/deepseek-ai/deepseek-harness)
 
-<img src="docs/images/panel.png" width="420" alt="Swoop panel" />
+<img src="docs/images/mode.png" width="560" alt="Swoop Mode" />
+
+**Click the orb → Swoop Mode.** A transparent HUD lands on your desktop: one glowing orb, one input pill,
+one live caption. The screen behind it is your real desktop — Swoop works on it directly.
 
 </div>
 
@@ -44,6 +47,7 @@ Swoop brings the same *living, real-time* feel to the harness you already use, a
 - 🖱️ **Full desktop control** — click, double-click, right-click, move, type (Unicode), key chords, scroll, wait.
 - 🎙️ **Voice or keyboard** — tap the mic, speak, tap again; the transcript is sent as the task. Typing works too.
 - 👁️ **See everything, live** — the panel streams a live preview of your screen; the model gets a fresh frame on every step with exact screen↔screenshot scaling.
+- 🪟 **Swoop Mode** — a transparent HUD (top bar + input pill + captions) laid over your real desktop; the orb can be dragged anywhere along the top edge and remembers its place.
 - 🛡️ **Human-in-the-loop by default** — the model marks anything irreversible with `confirm`; Swoop freezes and asks you with a clear one-line description.
 - ⏹️ **Instant escape** — the 停 button or double-tap `Esc` aborts mid-action.
 - 🧠 **Bring your own model** — uses DSH's default model selection (`agentDefaultModel`), switches immediately when you switch models in DSH.
@@ -76,12 +80,12 @@ git clone https://github.com/temotee2103/dsh-swoop
 
 ## Use it
 
-1. Click the orb → the panel opens with a **live screen preview**, model chip and status.
+1. Click the orb → **Swoop Mode** opens: a full-window HUD over your real desktop.
 2. Type (or tap the mic and speak) something like *"open Chrome and search for tomorrow's weather in Kuala Lumpur"*.
-3. Watch the narration line, the action chip, and the live preview as it works.
+3. Watch the caption as it works; the **预览** button shows a live mirror of the screen in the corner.
 4. Send a new instruction at any time: it queues and takes over at the next step.
 5. When it needs to do something irreversible, a card appears: **执行 / 不要**.
-6. **停** or `Esc Esc` ends the task immediately.
+6. **停** or `Esc Esc` ends the task; **退出** or `Esc` (while idle) leaves Swoop Mode.
 
 ## How it works
 

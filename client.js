@@ -20,75 +20,122 @@ window.__ModuleLoader__.load({
       }).then(function (r) { return r.json().catch(function () { return null; }); });
     }
 
-    const CSS = [
-      '@keyframes swoop-spin{to{transform:rotate(360deg)}}',
-      '@keyframes swoop-breathe{0%,100%{transform:scale(.92);opacity:.75}50%{transform:scale(1.06);opacity:1}}',
-      '@keyframes swoop-pulse{0%{box-shadow:0 0 0 0 rgba(91,168,255,.55)}70%{box-shadow:0 0 0 18px rgba(91,168,255,0)}100%{box-shadow:0 0 0 0 rgba(91,168,255,0)}}',
-      '@keyframes swoop-pulse-act{0%{box-shadow:0 0 0 0 rgba(61,220,132,.55)}70%{box-shadow:0 0 0 16px rgba(61,220,132,0)}100%{box-shadow:0 0 0 0 rgba(61,220,132,0)}}',
-      '@keyframes swoop-switch{0%{box-shadow:0 0 0 0 rgba(255,176,32,.6)}70%{box-shadow:0 0 0 14px rgba(255,176,32,0)}100%{box-shadow:0 0 0 0 rgba(255,176,32,0)}}',
-      '@keyframes swoop-scan{0%{transform:translateY(-110%)}100%{transform:translateY(410%)}}',
-      '@keyframes swoop-dots{0%,60%,100%{opacity:.25}30%{opacity:1}}',
-      '@keyframes swoop-fade{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}',
-      '@keyframes swoop-rec{0%,100%{transform:scale(1)}50%{transform:scale(1.25)}}',
-      '.swoop-orb{transition:transform .18s ease, filter .18s ease}',
-      '.swoop-orb:hover{transform:scale(1.07) translateY(-1px)}',
-      '.swoop-btn{transition:background .15s ease, transform .1s ease, opacity .15s ease}',
-      '.swoop-btn:hover{filter:brightness(1.15)}',
-      '.swoop-btn:active{transform:scale(.96)}',
-      '.swoop-chip{transition:background .15s ease, border-color .15s ease}',
-      '.swoop-chip:hover{background:rgba(255,255,255,.1);border-color:rgba(255,255,255,.28)}',
-      '.swoop-rec{animation:swoop-rec .8s ease-in-out infinite}',
-      '.swoop-fade{animation:swoop-fade .22s ease both}',
-      '.swoop-scroll::-webkit-scrollbar{width:6px}.swoop-scroll::-webkit-scrollbar-thumb{background:rgba(255,255,255,.14);border-radius:3px}',
-      '.swoop-in::placeholder{color:rgba(242,244,247,.42)}',
-    ].join('\n');
+    const CSS = `
+.sw-root{ position:fixed; inset:0; z-index:70; pointer-events:none; }
+.sw-orb{ position:absolute; width:58px; height:58px; border-radius:50%; border:none; padding:0; cursor:pointer;
+  pointer-events:auto; background: radial-gradient(circle at 34% 28%, #f2fbff 0%, #9fd8ff 22%, #4f9dff 55%, #2f63e8 82%, #1b3fb8 100%);
+  box-shadow: 0 10px 34px rgba(60,120,255,.45), inset 0 -6px 14px rgba(10,30,90,.35), inset 0 4px 10px rgba(255,255,255,.55);
+  transition: transform .18s ease, filter .18s ease; }
+.sw-orb:hover{ transform:scale(1.06); filter:brightness(1.05); }
+.sw-orb:active{ transform:scale(.97); }
+.sw-orb::after{ content:''; position:absolute; left:14%; top:12%; width:34%; height:22%; border-radius:50%;
+  background:linear-gradient(180deg, rgba(255,255,255,.85), rgba(255,255,255,0)); filter:blur(2px); transform:rotate(-18deg); }
+.sw-core{ position:absolute; left:50%; top:50%; width:14px; height:14px; margin:-7px 0 0 -7px; border-radius:50%;
+  background:#fff; box-shadow:0 0 14px 4px rgba(255,255,255,.9); }
+.sw-orb.busy .sw-core{ animation:sw-breathe 1.05s ease-in-out infinite; }
+.sw-orb.busy::before{ content:''; position:absolute; inset:-6px; border-radius:50%; border:2px solid rgba(91,168,255,.55);
+  animation:sw-ring 1.6s ease-out infinite; }
+.sw-orb.ok::before{ border-color:rgba(24,178,107,.55); animation-duration:1.3s; }
+.sw-orb.warn::before{ border-color:rgba(224,138,0,.6); animation-duration:1.1s; }
+.sw-orb.rec{ animation:sw-pulse-rec 1s ease-out infinite; }
+@keyframes sw-breathe{ 0%,100%{ transform:scale(.8); opacity:.7 } 50%{ transform:scale(1.12); opacity:1 } }
+@keyframes sw-ring{ 0%{ transform:scale(.95); opacity:.9 } 100%{ transform:scale(1.55); opacity:0 } }
+@keyframes sw-pulse-rec{ 0%{ box-shadow:0 0 0 0 rgba(255,80,70,.55), 0 10px 34px rgba(60,120,255,.45) } 70%{ box-shadow:0 0 0 22px rgba(255,80,70,0), 0 10px 34px rgba(60,120,255,.45) } 100%{ box-shadow:0 0 0 0 rgba(255,80,70,0), 0 10px 34px rgba(60,120,255,.45) } }
 
-    const C = {
-      bg0: '#0b0d12',
-      bg1: '#12151c',
-      line: 'rgba(255,255,255,.10)',
-      line2: 'rgba(255,255,255,.16)',
-      text: '#f3f5f8',
-      dim: 'rgba(243,245,248,.6)',
-      dim2: 'rgba(243,245,248,.42)',
-      blue: '#5ba8ff',
-      blue2: '#7c6bff',
-      green: '#3ddc84',
-      amber: '#ffb020',
-      red: '#ff5a4d',
-    };
+.sw-mode{ position:fixed; inset:0; z-index:80; pointer-events:none; background:transparent; overflow:hidden;
+  font:inherit; color:#f2f5fb; animation:sw-in .22s ease both; }
+@keyframes sw-in{ from{ opacity:0; transform:scale(.992) } to{ opacity:1; transform:none } }
+.sw-stage{ position:absolute; inset:0; width:100%; height:100%; object-fit:contain; background:#05070d; }
+.sw-vig{ position:absolute; inset:0; pointer-events:none;
+  background: radial-gradient(ellipse at center, transparent 55%, rgba(0,0,0,.45) 100%); }
+.sw-top{ position:absolute; left:0; right:0; top:0; display:flex; align-items:center; gap:10px; padding:10px 18px;
+  background:rgba(8,11,18,.78); backdrop-filter:blur(20px) saturate(1.4); -webkit-backdrop-filter:blur(20px); border-bottom:1px solid rgba(255,255,255,.08); pointer-events:auto; z-index:3; }
+.sw-top > *{ pointer-events:auto; }
+.sw-orb-sm{ width:30px; height:30px; border-radius:50%;
+  background: radial-gradient(circle at 34% 28%, #f2fbff 0%, #9fd8ff 22%, #4f9dff 55%, #2f63e8 82%, #1b3fb8 100%);
+  box-shadow:0 0 16px rgba(79,157,255,.55); }
+.sw-name{ font-size:14px; font-weight:650; letter-spacing:.02em; }
+.sw-tag{ font-size:11px; color:rgba(242,245,251,.5); }
+.sw-chip{ display:inline-flex; align-items:center; gap:5px; padding:3px 9px; border-radius:20px; font-size:11.5px;
+  background:rgba(255,255,255,.08); border:1px solid rgba(255,255,255,.12); }
+.sw-dot{ width:6px; height:6px; border-radius:50%; }
+.sw-exit{ margin-left:auto; display:inline-flex; align-items:center; gap:6px; padding:5px 12px; border-radius:18px;
+  border:1px solid rgba(255,255,255,.18); background:rgba(10,14,24,.5); color:#f2f5fb; font:inherit; font-size:12px; cursor:pointer; }
+.sw-exit:hover{ background:rgba(255,255,255,.12); }
+
+.sw-caption{ position:absolute; left:50%; bottom:104px; transform:translateX(-50%); width:min(640px, calc(100vw - 40px));
+  display:flex; flex-direction:column; align-items:center; gap:6px; pointer-events:none; z-index:3; }
+.sw-say{ font-size:15px; line-height:1.45; text-align:center; color:#fff; padding:5px 12px; border-radius:12px;
+  background:rgba(6,8,14,.74); backdrop-filter:blur(12px); max-width:640px; animation:sw-fade .2s ease both; }
+.sw-act{ font-family:Consolas,'SF Mono',monospace; font-size:11.5px; color:rgba(242,245,251,.7); text-shadow:0 1px 6px rgba(0,0,0,.8); }
+.sw-log{ display:flex; flex-direction:column; gap:2px; align-items:center; max-height:70px; overflow-y:auto; width:100%; }
+.sw-log::-webkit-scrollbar{ width:4px } .sw-log::-webkit-scrollbar-thumb{ background:rgba(255,255,255,.2) }
+.sw-ok{ font-size:14px; color:#5ff0a0; text-shadow:0 2px 12px rgba(0,0,0,.8); }
+.sw-err{ font-size:13px; color:#ff8e84; padding:4px 10px; border-radius:10px; background:rgba(6,8,14,.74); text-align:center; max-width:640px; word-break:break-word; }
+.sw-ok{ padding:4px 10px; border-radius:10px; background:rgba(6,8,14,.74); }
+.sw-mirror{ position:absolute; right:18px; top:60px; width:300px; max-width:32vw; border-radius:12px; border:1px solid rgba(255,255,255,.16); box-shadow:0 18px 50px rgba(0,0,0,.55); overflow:hidden; z-index:3; background:#05070d; }
+.sw-mirror img{ display:block; width:100%; }
+@keyframes sw-fade{ from{ opacity:0; transform:translateY(4px) } to{ opacity:1; transform:none } }
+
+.sw-pill{ position:absolute; left:50%; bottom:28px; transform:translateX(-50%); display:flex; align-items:center; gap:6px;
+  width:min(560px, calc(100vw - 40px)); padding:7px; border-radius:34px; z-index:4;
+  background:rgba(22,26,36,.72); backdrop-filter:blur(26px) saturate(1.5); -webkit-backdrop-filter:blur(26px) saturate(1.5);
+  border:1px solid rgba(255,255,255,.14); box-shadow:0 20px 60px rgba(0,0,0,.55); }
+.sw-pill input{ flex:1; min-width:0; height:38px; padding:0 12px; border-radius:19px; border:1px solid transparent; outline:none;
+  background:transparent; color:#f2f5fb; font:inherit; font-size:14px; }
+.sw-pill input::placeholder{ color:rgba(242,245,251,.42); }
+.sw-ic{ width:38px; height:38px; flex:none; border-radius:50%; border:1px solid rgba(255,255,255,.16); background:rgba(255,255,255,.06);
+  color:#f2f5fb; display:flex; align-items:center; justify-content:center; cursor:pointer; padding:0; font:inherit; font-size:12px;
+  transition:background .15s ease, transform .1s ease; }
+.sw-ic:hover{ background:rgba(255,255,255,.14); }
+.sw-ic:active{ transform:scale(.94); }
+.sw-ic.rec{ background:rgba(255,80,70,.2); border-color:rgba(255,80,70,.6); color:#ff8a80; animation:sw-rec .8s ease-in-out infinite; }
+@keyframes sw-rec{ 0%,100%{ transform:scale(1) } 50%{ transform:scale(1.07) } }
+.sw-ic.send{ border:none; color:#fff; background:linear-gradient(135deg,#4f9dff,#6a6bff); box-shadow:0 4px 16px rgba(79,157,255,.5); }
+
+.sw-confirm{ position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); width:min(420px, calc(100vw - 40px));
+  background:rgba(24,22,14,.86); border:1px solid rgba(224,138,0,.55); border-radius:16px; padding:14px 16px; z-index:5;
+  display:flex; flex-direction:column; gap:10px; box-shadow:0 24px 70px rgba(0,0,0,.6); animation:sw-fade .18s ease both; }
+.sw-confirm .t{ font-size:13.5px; color:#ffc266; line-height:1.45; }
+.sw-confirm .row{ display:flex; gap:8px; }
+.sw-btn{ flex:1; padding:8px 0; border-radius:10px; border:1px solid rgba(255,255,255,.18); background:transparent; color:#f2f5fb;
+  font:inherit; font-size:13px; cursor:pointer; }
+.sw-btn.go{ border:none; background:#18b26b; color:#04140b; font-weight:650; }
+
+.sw-start{ position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); display:flex; flex-direction:column; align-items:center; gap:14px; z-index:3; padding:26px 30px; border-radius:22px; background:rgba(8,11,18,.74); backdrop-filter:blur(22px) saturate(1.3); border:1px solid rgba(255,255,255,.1); box-shadow:0 30px 80px rgba(0,0,0,.45); pointer-events:auto; }
+.sw-start .big{ width:86px; height:86px; border-radius:50%;
+  background: radial-gradient(circle at 34% 28%, #f2fbff 0%, #9fd8ff 22%, #4f9dff 55%, #2f63e8 82%, #1b3fb8 100%);
+  box-shadow:0 0 60px rgba(79,157,255,.55), inset 0 -8px 18px rgba(10,30,90,.35); animation:sw-breathe 2.4s ease-in-out infinite; }
+.sw-start .t1{ font-size:19px; font-weight:600; letter-spacing:.01em; }
+.sw-start .t2{ font-size:12.5px; color:rgba(242,245,251,.55); }
+.sw-ex{ display:flex; flex-wrap:wrap; gap:8px; justify-content:center; max-width:520px; }
+.sw-ex button{ padding:7px 13px; border-radius:20px; border:1px solid rgba(255,255,255,.16); background:rgba(255,255,255,.06);
+  color:rgba(242,245,251,.8); font:inherit; font-size:12.5px; cursor:pointer; }
+.sw-ex button:hover{ background:rgba(255,255,255,.14); color:#fff; }
+@media (prefers-reduced-motion: reduce){ .sw-orb, .sw-core, .sw-start .big, .sw-ic.rec { animation:none !important; } }
+`;
 
     const STATUS = {
       idle: { label: '待命', color: '#8b93a3' },
-      thinking: { label: '正在看屏幕', color: C.blue },
-      acting: { label: '正在操作', color: C.green },
-      confirming: { label: '等你确认', color: C.amber },
-      error: { label: '出错了', color: C.red },
+      thinking: { label: '正在看屏幕', color: '#5ba8ff' },
+      acting: { label: '正在操作', color: '#3ddc84' },
+      confirming: { label: '等你确认', color: '#ffb020' },
+      error: { label: '出错了', color: '#ff5a4d' },
     };
     function st(s) { return STATUS[s] || STATUS.idle; }
-
-    function orbGradient(status) {
-      if (status === 'thinking') return 'conic-gradient(from 0deg,#5ba8ff,#7c6bff,#5ba8ff,#7c6bff,#5ba8ff)';
-      if (status === 'acting') return 'conic-gradient(from 0deg,#3ddc84,#19b4a6,#3ddc84,#19b4a6,#3ddc84)';
-      if (status === 'confirming') return 'conic-gradient(from 0deg,#ffb020,#ff7a3d,#ffb020,#ff7a3d,#ffb020)';
-      if (status === 'error') return 'conic-gradient(from 0deg,#ff5a4d,#b23cff,#ff5a4d)';
-      return 'conic-gradient(from 0deg,#3a4252,#1c212b,#3a4252)';
-    }
 
     function actionLine(a) {
       if (!a || !a.action) return '';
       if (a.action === 'click') return 'click  (' + a.x + ', ' + a.y + ')' + (a.button && a.button !== 'left' ? ' ' + a.button : '') + (a.count > 1 ? ' ×' + a.count : '');
       if (a.action === 'move') return 'move  (' + a.x + ', ' + a.y + ')';
-      if (a.action === 'type') return 'type  "' + String(a.text || '').slice(0, 24) + (String(a.text || '').length > 24 ? '…' : '') + '"';
+      if (a.action === 'type') return 'type  "' + String(a.text || '').slice(0, 30) + (String(a.text || '').length > 30 ? '…' : '') + '"';
       if (a.action === 'key') return 'key  ' + (a.keys || '');
       if (a.action === 'scroll') return 'scroll  ' + (a.dy > 0 ? 'up ' : 'down ') + Math.abs(a.dy || 0);
       if (a.action === 'wait') return 'wait  ' + a.ms + ' ms';
       return a.action;
     }
 
-
     function encodeWav(chunks, inRate) {
-      // mix to mono, downsample to 16 kHz, PCM16
       var total = 0;
       for (var i = 0; i < chunks.length; i++) total += chunks[i].length;
       var mono = new Float32Array(total);
@@ -115,17 +162,16 @@ window.__ModuleLoader__.load({
     }
 
     function bytesToBase64(bytes) {
-      var bin = '';
-      var chunk = 0x8000;
+      var bin = ''; var chunk = 0x8000;
       for (var i = 0; i < bytes.length; i += chunk) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
       return btoa(bin);
     }
 
     function SwoopOverlay() {
-      const [open, setOpen] = useState(false);
+      const [mode, setMode] = useState(false);
+      const [mirror, setMirror] = useState(false);
       const [snap, setSnap] = useState(null);
       const [say, setSay] = useState('');
-      const [lastAction, setLastAction] = useState(null);
       const [confirmReq, setConfirmReq] = useState(null);
       const [ask, setAsk] = useState(null);
       const [error, setError] = useState('');
@@ -134,15 +180,20 @@ window.__ModuleLoader__.load({
       const [tick, setTick] = useState(0);
       const [feed, setFeed] = useState([]);
       const [recording, setRecording] = useState(false);
+      const [recSecs, setRecSecs] = useState(0);
+      const [pos, setPos] = useState(function () {
+        try { var v = localStorage.getItem('swoop-orb-x'); if (v != null) return Number(v); } catch (e) {}
+        return Math.round((typeof window !== 'undefined' ? window.innerWidth : 1200) / 2 - 29);
+      });
+      const dragRef = useRef(null);
       const lastEsc = useRef(0);
       const recRef = useRef(null);
-      const feedEnd = useRef(null);
+      const logEnd = useRef(null);
+      const modeRef = useRef(false);
+      modeRef.current = mode;
 
       function pushFeed(kind, text) {
-        setFeed(function (f) {
-          var next = f.concat([{ kind: kind, text: text, at: Date.now() }]).slice(-30);
-          return next;
-        });
+        setFeed(function (f) { return f.concat([{ kind: kind, text: text, at: Date.now() }]).slice(-40); });
       }
 
       useEffect(function () {
@@ -155,22 +206,21 @@ window.__ModuleLoader__.load({
           if (ev.snapshot) setSnap(ev.snapshot);
           if (ev.type === 'state') setSnap(function (s) { return s ? Object.assign({}, s, { status: ev.state, task: ev.task || s.task }) : s; });
           if (ev.type === 'assistant' && ev.say) { setSay(ev.say); pushFeed('say', ev.say); }
-          if (ev.type === 'action') { setLastAction(ev.action || null); if (ev.action) pushFeed('act', actionLine(ev.action)); }
-          if (ev.type === 'confirm-request') setConfirmReq({ text: ev.confirm, action: ev.action });
+          if (ev.type === 'action' && ev.action) pushFeed('act', actionLine(ev.action));
+          if (ev.type === 'confirm-request') setConfirmReq({ text: ev.confirm });
           if (ev.type === 'ask') setAsk(ev.question || '');
           if (ev.type === 'done') { setDone(ev.summary || '完成'); setConfirmReq(null); pushFeed('done', ev.summary || '完成'); }
           if (ev.type === 'error') { setError(ev.error || 'error'); pushFeed('err', ev.error || 'error'); }
-          if (ev.type === 'confirm' || ev.type === 'stop') setConfirmReq(null);
-          if (ev.type === 'stop') { setSay(''); setAsk(null); }
+          if (ev.type === 'confirm') setConfirmReq(null);
+          if (ev.type === 'stop') { setSay(''); setAsk(null); setConfirmReq(null); }
           if (ev.type === 'declined') setSay('已取消该动作');
-          if (ev.type === 'task') { setDone(''); setFeed([]); }
+          if (ev.type === 'task') { setDone(''); setFeed([]); setError(''); }
         };
-        es.onerror = function () { /* EventSource auto reconnects */ };
         return function () { alive = false; es.close(); };
       }, []);
 
       useEffect(function () {
-        if (!open) return undefined;
+        if (!mode) return undefined;
         let alive = true;
         const load = function () {
           fetch(API + 'status').then(function (r) { return r.json(); }).then(function (j) {
@@ -179,29 +229,62 @@ window.__ModuleLoader__.load({
         };
         load();
         const a = setInterval(load, 2000);
-        const b = setInterval(function () { setTick(function (t) { return t + 1; }); }, 800);
+        const b = setInterval(function () { setTick(function (t) { return t + 1; }); }, 700);
         return function () { alive = false; clearInterval(a); clearInterval(b); };
-      }, [open]);
+      }, [mode]);
 
       useEffect(function () {
         function onKey(e) {
-          if (e.key !== 'Escape') return;
+          if (e.key !== 'Escape' || !modeRef.current) return;
           const now = Date.now();
-          if (now - lastEsc.current < 1000) { post('stop'); lastEsc.current = 0; }
-          else lastEsc.current = now;
+          const active = snap && snap.status !== 'idle';
+          if (active) {
+            if (now - lastEsc.current < 1000) { post('stop'); lastEsc.current = 0; }
+            else lastEsc.current = now;
+          } else {
+            setMode(false);
+          }
         }
         window.addEventListener('keydown', onKey, true);
         return function () { window.removeEventListener('keydown', onKey, true); };
+      }, [snap]);
+
+      useEffect(function () {
+        if (logEnd.current) logEnd.current.scrollTop = logEnd.current.scrollHeight;
+      }, [feed]);
+
+      useEffect(function () {
+        if (!recording) return undefined;
+        const t0 = Date.now(); setRecSecs(0);
+        const iv = setInterval(function () { setRecSecs(Math.floor((Date.now() - t0) / 1000)); }, 250);
+        return function () { clearInterval(iv); };
+      }, [recording]);
+
+      useEffect(function () {
+        function onMove(e) {
+          if (!dragRef.current) return;
+          const x = Math.max(8, Math.min(window.innerWidth - 66, e.clientX - dragRef.current.offset));
+          dragRef.current.last = x;
+          setPos(x);
+        }
+        function onUp() {
+          if (!dragRef.current) return;
+          dragRef.current.moved = Math.abs((dragRef.current.last || 0) - dragRef.current.start) > 4;
+          window.setTimeout(function () { dragRef.current = null; }, 0);
+        }
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', onUp);
+        return function () { window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp); };
       }, []);
 
       useEffect(function () {
-        if (feedEnd.current) feedEnd.current.scrollTop = feedEnd.current.scrollHeight;
-      }, [feed]);
+        try { localStorage.setItem('swoop-orb-x', String(Math.round(pos))); } catch (e) {}
+      }, [pos]);
 
       const sendText = useCallback(function (text0) {
         const text = String(text0 == null ? input : text0).trim();
         if (!text) return;
-        setInput(''); setError(''); setDone(''); setAsk(null); setFeed([]);
+        setInput(''); setConfirmReq(null); setAsk(null);
         post('command', { text: text });
       }, [input]);
 
@@ -215,7 +298,7 @@ window.__ModuleLoader__.load({
           const chunks = [];
           proc.onaudioprocess = function (e) { chunks.push(new Float32Array(e.inputBuffer.getChannelData(0))); };
           src.connect(proc); proc.connect(ac.destination);
-          recRef.current = { stream: stream, ac: ac, src: src, proc: proc, chunks: chunks, rate: ac.sampleRate, startedAt: Date.now() };
+          recRef.current = { stream: stream, ac: ac, src: src, proc: proc, chunks: chunks, rate: ac.sampleRate };
           setRecording(true); setError('');
         } catch (err) {
           setError('无法使用麦克风：' + (err && err.message ? err.message : err));
@@ -230,7 +313,7 @@ window.__ModuleLoader__.load({
         try { await r.ac.close(); } catch (e) {}
         if (!r.chunks.length) return;
         const wav = encodeWav(r.chunks, r.rate);
-        const j = await post('voice', { wav: bytesToBase64(wav), language: 'zh' });
+        const j = await post('voice', { wav: bytesToBase64(wav), language: 'auto' });
         if (j && j.ok && j.text) { sendText(j.text); }
         else if (j && j.ok) setError('没听清，再说一次');
         else setError((j && j.error) || '语音识别失败');
@@ -239,139 +322,96 @@ window.__ModuleLoader__.load({
       const status = snap ? snap.status : 'idle';
       const stInfo = st(status);
       const active = status !== 'idle';
+      const orbClass = 'sw-orb' + (recording ? ' rec' : '') + (status === 'thinking' ? ' busy' : '') + (status === 'acting' ? ' busy ok' : '') + (status === 'confirming' ? ' busy warn' : '');
 
       const orb = h('button', {
-        type: 'button', className: 'swoop-orb', 'aria-label': 'Swoop',
-        onClick: function () { setOpen(function (o) { return !o; }); },
-        style: {
-          position: 'absolute', right: 24, bottom: 24, width: 58, height: 58, borderRadius: '50%', clipPath: 'circle(50%)', padding: 0, border: 'none',
-          background: orbGradient(status), cursor: 'pointer', pointerEvents: 'auto', zIndex: 60,
-          boxShadow: active ? '0 8px 32px rgba(60,120,255,.45), 0 0 0 1px rgba(255,255,255,.14) inset' : '0 8px 26px rgba(0,0,0,.45)',
-          animation: status === 'thinking' ? 'swoop-pulse 1.6s ease-out infinite' : status === 'acting' ? 'swoop-pulse-act 1.5s ease-out infinite' : status === 'confirming' ? 'swoop-switch 1.3s ease-out infinite' : 'none',
-          display: 'flex', alignItems: 'center', justifyContent: 'center',
+        type: 'button', className: orbClass, 'aria-label': 'Swoop', title: '点击进入 Swoop Mode · 拖动可移动',
+        onPointerDown: function (e) {
+          if (e.button !== 0) return;
+          dragRef.current = { offset: e.clientX - pos, start: pos, last: pos };
         },
-      },
-        h('span', { style: { position: 'absolute', inset: 3, borderRadius: '50%', background: status === 'thinking' ? '#0d1120' : status === 'acting' ? '#08160f' : status === 'confirming' ? '#1d1405' : '#0f1218', boxShadow: 'inset 0 0 12px rgba(0,0,0,.55)' } }),
-        h('span', { style: { position: 'absolute', inset: 3, borderRadius: '50%', background: orbGradient(status), opacity: 0.9, animation: active ? 'swoop-spin 2.4s linear infinite' : 'none', filter: 'blur(1.5px)' } }),
-        h('span', { style: { position: 'relative', width: 14, height: 14, borderRadius: '50%', clipPath: 'circle(50%)', background: status === 'idle' ? '#8b93a3' : '#fff', boxShadow: '0 0 10px ' + (status === 'idle' ? 'transparent' : 'rgba(255,255,255,.85)'), animation: active && status !== 'confirming' ? 'swoop-breathe 1.1s ease-in-out infinite' : 'none' } })
-      );
+        onClick: function () {
+          if (dragRef.current && dragRef.current.moved) return;
+          setMode(true);
+        },
+        style: { left: pos + 'px', top: '14px' },
+      }, h('span', { className: 'sw-core' }));
 
-      if (!open) {
-        return h('div', { style: { position: 'fixed', right: 0, bottom: 0, width: 0, height: 0, zIndex: 60 } }, h('style', null, CSS), orb);
+      if (!mode) {
+        return h('div', { className: 'sw-root' }, h('style', null, CSS), orb);
       }
 
       const examples = ['把刚才那段总结成三条要点', '帮我打开浏览器搜索 明天吉隆坡天气', '在这页里找到“保存”并点它'];
 
-      const preview = h('div', { style: { position: 'relative', borderRadius: 14, overflow: 'hidden', border: '1px solid ' + C.line, background: '#000', boxShadow: '0 8px 24px rgba(0,0,0,.35)' } },
-        h('img', {
-          alt: '', src: API + 'frame?t=' + tick,
-          style: { display: 'block', width: '100%', height: 196, objectFit: 'cover', opacity: 0.96 },
-          onError: function (e) { e.currentTarget.style.opacity = 0.25; },
-          onLoad: function (e) { e.currentTarget.style.opacity = 0.96; },
-        }),
-        h('div', { style: { position: 'absolute', left: 10, top: 10, display: 'flex', alignItems: 'center', gap: 6, padding: '3px 8px', borderRadius: 20, background: 'rgba(8,10,14,.62)', backdropFilter: 'blur(8px)', border: '1px solid ' + C.line, fontSize: 10.5, letterSpacing: '.08em', color: C.text } },
-          h('span', { style: { width: 6, height: 6, borderRadius: 3, background: stInfo.color, boxShadow: active ? '0 0 8px ' + stInfo.color : 'none' } }),
-          'LIVE'
+      const hasWork = active || feed.length || error || done || ask || confirmReq;
+
+      const caption = !hasWork ? null : h('div', { className: 'sw-caption' },
+        h('div', { className: 'sw-log', ref: logEnd },
+          feed.map(function (it, i) {
+            if (it.kind === 'say') return h('div', { key: i, className: 'sw-say' }, '“' + it.text + '”');
+            if (it.kind === 'act') return h('div', { key: i, className: 'sw-act' }, '▸ ' + it.text);
+            if (it.kind === 'done') return h('div', { key: i, className: 'sw-ok' }, '✓ ' + it.text);
+            return h('div', { key: i, className: 'sw-err' }, it.text);
+          })
         ),
-        active ? h('div', { style: { position: 'absolute', left: 0, right: 0, top: 0, height: '26%', background: 'linear-gradient(180deg, transparent, rgba(91,168,255,.22), transparent)', animation: 'swoop-scan 2.2s linear infinite', pointerEvents: 'none' } }) : null
+        (!feed.length && say) ? h('div', { className: 'sw-say' }, '“' + say + '”') : null,
+        done ? h('div', { className: 'sw-ok' }, '✓ ' + done) : null,
+        error ? h('div', { className: 'sw-err' }, error) : null
       );
 
-      const statusChip = h('span', {
-        style: { display: 'inline-flex', alignItems: 'center', gap: 6, padding: '3px 9px', borderRadius: 20, background: 'rgba(255,255,255,.06)', border: '1px solid ' + C.line, fontSize: 11.5, color: stInfo.color },
-      }, h('span', { style: { width: 6, height: 6, borderRadius: 3, background: stInfo.color } }), stInfo.label);
-
-      const feedBox = h('div', {
-        ref: feedEnd, className: 'swoop-scroll',
-        style: { maxHeight: 120, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 4, paddingRight: 2 },
-      },
-        feed.length === 0
-          ? h('div', { style: { color: C.dim2, fontSize: 12, lineHeight: 1.5 } },
-              say ? '“' + say + '”' : '点下面的麦克风说话，或者直接打字。它会在你看得见的地方操作，危险动作会先问你。')
-          : feed.map(function (it, i) {
-              if (it.kind === 'say') return h('div', { key: i, className: 'swoop-fade', style: { fontSize: 12.5, color: C.text, lineHeight: 1.45 } }, '“' + it.text + '”');
-              if (it.kind === 'act') return h('div', { key: i, className: 'swoop-fade', style: { fontSize: 11.5, color: C.dim, fontFamily: 'Consolas, monospace' } }, '▸ ' + it.text);
-              if (it.kind === 'done') return h('div', { key: i, className: 'swoop-fade', style: { fontSize: 12.5, color: C.green } }, '✓ ' + it.text);
-              return h('div', { key: i, className: 'swoop-fade', style: { fontSize: 12, color: C.red, wordBreak: 'break-word' } }, it.text);
-            })
+      const pill = h('div', { className: 'sw-pill' },
+        h('button', {
+          type: 'button', className: 'sw-ic' + (recording ? ' rec' : ''), onClick: function () { if (recording) stopRec(); else startRec(); },
+          title: recording ? '停止并发送' : '点击说话',
+        }, recording ? (recSecs + 's') : h('svg', { width: 16, height: 16, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round' },
+          h('path', { d: 'M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z' }), h('path', { d: 'M19 11a7 7 0 0 1-14 0' }), h('path', { d: 'M12 18v3' })
+        )),
+        h('input', {
+          value: input,
+          placeholder: recording ? '正在听…' : '告诉 Swoop 要做什么…',
+          onChange: function (e) { setInput(e.target.value); },
+          onKeyDown: function (e) { if (e.key === 'Enter') { e.preventDefault(); sendText(); } },
+        }),
+        h('button', { type: 'button', className: 'sw-ic send', title: '发送 (Enter)', onClick: function () { sendText(); } },
+          h('svg', { width: 15, height: 15, viewBox: '0 0 24 24', fill: 'currentColor' }, h('path', { d: 'M3.4 20.4l17.45-7.48a1 1 0 0 0 0-1.84L3.4 3.6a.993.993 0 0 0-1.39.91L2 9.12c0 .5.37.93.87.99L17 12 2.87 13.88c-.5.07-.87.5-.87 1l.01 4.61c0 .71.73 1.2 1.39.91z' }))
+        ),
+        h('button', { type: 'button', className: 'sw-ic', title: '停止 (Esc Esc)', onClick: function () { post('stop'); } }, '停')
       );
 
-      const confirmCard = confirmReq ? h('div', { className: 'swoop-fade', style: { border: '1px solid rgba(255,176,32,.5)', background: 'rgba(255,176,32,.08)', borderRadius: 12, padding: '9px 10px', display: 'flex', flexDirection: 'column', gap: 8 } },
-        h('div', { style: { fontSize: 12.5, color: C.amber, lineHeight: 1.45 } }, '下一步要执行：' + confirmReq.text),
-        h('div', { style: { display: 'flex', gap: 8 } },
-          h('button', { type: 'button', className: 'swoop-btn', onClick: function () { post('confirm', { allow: true }); setConfirmReq(null); }, style: { flex: 1, padding: '6px 0', borderRadius: 9, border: 'none', background: C.green, color: '#07140c', fontWeight: 700, cursor: 'pointer', fontSize: 12.5 } }, '执行'),
-          h('button', { type: 'button', className: 'swoop-btn', onClick: function () { post('confirm', { allow: false }); setConfirmReq(null); }, style: { flex: 1, padding: '6px 0', borderRadius: 9, border: '1px solid ' + C.line2, background: 'transparent', color: C.text, cursor: 'pointer', fontSize: 12.5 } }, '不要')
+      const starter = !hasWork ? h('div', { className: 'sw-start' },
+        h('div', { className: 'big' }),
+        h('div', { className: 't1' }, 'Swoop Mode'),
+        h('div', { className: 't2' }, '说句话，或者打一行字 —— 它会在你的电脑上照做'),
+        h('div', { className: 'sw-ex' }, examples.map(function (ex) {
+          return h('button', { key: ex, type: 'button', onClick: function () { sendText(ex); } }, ex);
+        }))
+      ) : null;
+
+      const confirmCard = confirmReq ? h('div', { className: 'sw-confirm' },
+        h('div', { className: 't' }, '下一步要执行：' + confirmReq.text),
+        h('div', { className: 'row' },
+          h('button', { type: 'button', className: 'sw-btn go', onClick: function () { post('confirm', { allow: true }); setConfirmReq(null); } }, '执行'),
+          h('button', { type: 'button', className: 'sw-btn', onClick: function () { post('confirm', { allow: false }); setConfirmReq(null); } }, '不要')
         )
       ) : null;
 
-      const panel = h('div', { className: 'swoop-panel', style: {
-          position: 'absolute', right: 24, bottom: 24, width: 368, maxWidth: 'calc(100vw - 48px)',
-          background: 'linear-gradient(165deg, ' + C.bg1 + ', ' + C.bg0 + ')', color: C.text,
-          border: '1px solid ' + C.line2, borderRadius: 20, overflow: 'hidden', pointerEvents: 'auto',
-          boxShadow: '0 30px 80px rgba(0,0,0,.55), 0 0 0 1px rgba(255,255,255,.04) inset, 0 0 60px rgba(91,168,255,.08)',
-          fontFamily: 'inherit', fontSize: 13,
-        } },
-        // header
-        h('div', { style: { display: 'flex', alignItems: 'center', gap: 10, padding: '13px 14px 11px' } },
-          h('span', { style: { width: 24, height: 24, borderRadius: '50%', clipPath: 'circle(50%)', background: orbGradient(status), boxShadow: '0 0 14px rgba(91,168,255,.35)' } }),
-          h('span', { style: { fontWeight: 700, fontSize: 15, letterSpacing: '.01em' } }, 'Swoop'),
-          h('span', { style: { color: C.dim2, fontSize: 11.5 } }, 'realtime computer use'),
+      return h('div', { className: 'sw-mode' },
+        h('style', null, CSS),
+        h('div', { className: 'sw-top' },
+          h('span', { className: 'sw-orb-sm' }),
+          h('span', { className: 'sw-name' }, 'Swoop Mode'),
+          h('span', { className: 'sw-chip' }, h('span', { className: 'sw-dot', style: { background: stInfo.color } }), stInfo.label),
+          (snap && snap.model) ? h('span', { className: 'sw-tag' }, snap.model) : null,
           h('span', { style: { flex: 1 } }),
-          statusChip,
-          h('button', { type: 'button', className: 'swoop-btn', onClick: function () { setOpen(false); }, title: '收起', style: { width: 26, height: 26, borderRadius: 8, border: 'none', background: 'transparent', color: C.dim, cursor: 'pointer', fontSize: 16, lineHeight: 1 } }, '×')
+          h('button', { type: 'button', className: 'sw-exit', onClick: function () { setMirror(function (m) { return !m; }); }, title: '实时屏幕预览' }, mirror ? '关闭预览' : '预览'),
+          h('button', { type: 'button', className: 'sw-exit', style: { marginLeft: 0 }, onClick: function () { setMode(false); }, title: 'Esc 退出' }, '退出'), 
         ),
-
-        // body
-        h('div', { style: { padding: '0 14px 10px', display: 'flex', flexDirection: 'column', gap: 9 } },
-          preview,
-          snap && snap.model ? h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.5, color: C.dim2 } },
-            h('span', { style: { padding: '2px 7px', borderRadius: 6, background: 'rgba(255,255,255,.06)', border: '1px solid ' + C.line, fontFamily: 'Consolas, monospace', fontSize: 11 } }, snap.model)
-          ) : null,
-          feedBox,
-          ask ? h('div', { style: { border: '1px solid rgba(255,176,32,.45)', borderRadius: 11, padding: '8px 10px', color: C.amber, fontSize: 12.5 } }, '需要你：' + ask) : null,
-          confirmCard,
-          done ? h('div', { style: { fontSize: 12.5, color: C.green } }, '✓ ' + done) : null,
-          error ? h('div', { style: { fontSize: 12, color: C.red, wordBreak: 'break-word' } }, error) : null,
-          (!active && !feed.length && !error && !done) ? h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 6 } },
-            examples.map(function (ex) {
-              return h('button', { key: ex, type: 'button', className: 'swoop-chip', onClick: function () { sendText(ex); }, style: { padding: '5px 9px', borderRadius: 16, background: 'rgba(255,255,255,.05)', border: '1px solid ' + C.line, color: C.dim, fontSize: 11.5, cursor: 'pointer' } }, ex);
-            })
-          ) : null
-        ),
-
-        // footer
-        h('div', { style: { padding: '4px 12px 12px', display: 'flex', alignItems: 'center', gap: 7 } },
-          h('button', {
-            type: 'button', title: recording ? '停止并发送' : '按住说话（点击开始，再点结束）',
-            onClick: function () { if (recording) stopRec(); else startRec(); },
-            style: {
-              width: 38, height: 38, borderRadius: 19, border: '1px solid ' + (recording ? 'rgba(255,90,77,.6)' : C.line2),
-              background: recording ? 'rgba(255,90,77,.18)' : 'rgba(255,255,255,.05)', color: recording ? C.red : C.text,
-              cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 0,
-              animation: recording ? 'swoop-rec .8s ease-in-out infinite' : 'none',
-            },
-          }, recording
-            ? h('span', { style: { width: 11, height: 11, borderRadius: 3, background: C.red, display: 'block' } })
-            : h('svg', { width: 17, height: 17, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round' },
-                h('path', { d: 'M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z' }),
-                h('path', { d: 'M19 11a7 7 0 0 1-14 0' }),
-                h('path', { d: 'M12 18v3' })
-              )
-          ),
-          h('input', {
-            className: 'swoop-in', value: input,
-            placeholder: recording ? '正在听… 再点一次结束' : '告诉 Swoop 要做什么…',
-            onChange: function (e) { setInput(e.target.value); },
-            onKeyDown: function (e) { if (e.key === 'Enter') { e.preventDefault(); sendText(); } },
-            style: { flex: 1, minWidth: 0, height: 38, padding: '0 12px', borderRadius: 19, border: '1px solid ' + C.line, background: 'rgba(255,255,255,.05)', color: C.text, outline: 'none', fontSize: 12.5 },
-          }),
-          h('button', { type: 'button', className: 'swoop-btn', title: '发送 (Enter)', onClick: function () { sendText(); }, style: { width: 38, height: 38, borderRadius: 19, border: 'none', background: 'linear-gradient(135deg,#5ba8ff,#7c6bff)', color: '#06101f', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 0 } },
-            h('svg', { width: 16, height: 16, viewBox: '0 0 24 24', fill: 'currentColor' }, h('path', { d: 'M3.4 20.4l17.45-7.48a1 1 0 0 0 0-1.84L3.4 3.6a.993.993 0 0 0-1.39.91L2 9.12c0 .5.37.93.87.99L17 12 2.87 13.88c-.5.07-.87.5-.87 1l.01 4.61c0 .71.73 1.2 1.39.91z' }))
-          ),
-          h('button', { type: 'button', className: 'swoop-btn', title: '停止 (Esc Esc)', onClick: function () { post('stop'); }, style: { width: 38, height: 38, borderRadius: 19, border: '1px solid ' + C.line2, background: 'transparent', color: C.dim, cursor: 'pointer', fontSize: 12, padding: 0 } }, '停')
-        )
+        mirror ? h('div', { className: 'sw-mirror' }, h('img', { alt: '', src: API + 'frame?t=' + tick })) : null,
+        starter,
+        confirmCard,
+        caption,
+        pill
       );
-
-      return h('div', { style: { position: 'fixed', right: 0, bottom: 0, width: 0, height: 0, zIndex: 60 } }, h('style', null, CSS), panel);
     }
 
     return {

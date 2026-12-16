@@ -77,7 +77,7 @@ export function registerRoutes(ctx, engine, helpers) {
   add('exact', `${PREFIX}/frame`, async (req, res) => {
     if (req.method !== 'GET') return json(res, 405, { error: 'method' });
     try {
-      const shot = await engine.capture({ maxWidth: 900, quality: 55 });
+      const shot = await engine.capture({ maxWidth: 1400, quality: 60 });
       res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store', 'Content-Length': shot.data.length });
       res.end(shot.data);
     } catch (err) {
