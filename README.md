@@ -197,6 +197,8 @@ git clone https://github.com/temotee2103/dsh-swoop
 
 ## Roadmap
 
+> Full optimization plan (功能 · UI · 模型 · 反应 · 执行 · 设置): **[docs/PLAN.md](docs/PLAN.md)** — next milestone is **v0.10: native DSH settings page & switches**.
+
 - [ ] **Realtime mode**: OpenAI Realtime (or similar) WebSocket — audio in/out + screen frames in one streaming session (needs API key, pay-per-use)
 - [ ] streaming ASR partials so speech ends faster
 - [ ] verify + polish macOS / Linux backends on real hardware
