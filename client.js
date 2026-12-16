@@ -143,6 +143,10 @@ window.__ModuleLoader__.load({
 .sw-status{ font-size:15px; color:rgba(242,245,251,.88); text-shadow:0 2px 12px rgba(0,0,0,.6); }
 .sw-last{ max-width:620px; text-align:center; font-size:15.5px; color:#fff; padding:6px 14px; border-radius:14px; background:rgba(6,8,14,.66); backdrop-filter:blur(12px); }
 .sw-hintline{ font-size:12.5px; color:rgba(242,245,251,.55); text-shadow:0 2px 10px rgba(0,0,0,.6); }
+.sw-mode button, .sw-mode [role="button"], .sw-orb { cursor:pointer !important; }
+.sw-mode button *, .sw-mode [role="button"] * { cursor:inherit !important; }
+.sw-mode input { cursor:text; }
+.sw-mode button:disabled { cursor:default !important; }
 @media (prefers-reduced-motion: reduce){ .sw-orb, .sw-core, .sw-empty .orb, .sw-ic, .sw-msg, .sw-ring { animation:none !important; } }
 `;
 
