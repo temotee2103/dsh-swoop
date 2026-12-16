@@ -218,6 +218,7 @@ window.__ModuleLoader__.load({
       const [recSecs, setRecSecs] = useState(0);
       const [level, setLevel] = useState(0);
       const [voiceOff, setVoiceOff] = useState(false);
+      const [coolUntil, setCoolUntil] = useState(0);
       const [stage, setStage] = useState(false);
       const [speaking, setSpeaking] = useState(false);
       const [transcriptOpen, setTranscriptOpen] = useState(false);
@@ -386,8 +387,8 @@ window.__ModuleLoader__.load({
         const wav = encodeWav(r.chunks, r.rate);
         const j = await post('voice', { wav: bytesToBase64(wav), language: 'auto' });
         if (!(j && j.ok && j.text)) {
-          if (j && j.ok) { addMsg('sys', '没听清，点一下麦克风继续说'); setVoiceOff(true); }
-          else { addMsg('err', (j && j.error) || '语音识别失败'); setVoiceOff(true); }
+          if (j && j.ok) { /* silence / nothing heard — just keep listening */ }
+          else { addMsg('err', (j && j.error) || '语音识别失败'); setCoolUntil(Date.now() + 3000); }
           return;
         }
         const text = String(j.text).trim();
@@ -401,7 +402,7 @@ window.__ModuleLoader__.load({
         // runaway guard
         sendTimesRef.current.push(now);
         sendTimesRef.current = sendTimesRef.current.filter(function (t) { return now - t < 20000; });
-        if (sendTimesRef.current.length > 3) { addMsg('sys', '语音已暂停：检测到重复触发，点一下麦克风继续'); setVoiceOff(true); return; }
+        if (sendTimesRef.current.length > 3) { addMsg('sys', '检测到重复触发，暂停 8 秒后继续听'); sendTimesRef.current = []; setCoolUntil(Date.now() + 8000); return; }
         lastSentRef.current = { text: nt, at: now };
         // barge-in: if Swoop is busy the engine replaces its task at the next step
         sendTextRef.current(text);
@@ -455,7 +456,7 @@ window.__ModuleLoader__.load({
           setRecording(true);
         } catch (err) {
           addMsg('err', '无法使用麦克风：' + (err && err.message ? err.message : err));
-          setVoiceOff(true);
+          setCoolUntil(Date.now() + 5000);
         }
       }, []);
 
@@ -465,9 +466,10 @@ window.__ModuleLoader__.load({
         if (!mode) return undefined;
         if (voiceOff || speaking) return undefined;
         if (recRef.current) return undefined;
-        const t = setTimeout(function () { if (!recRef.current) startRec(); }, 400);
+        const wait = Math.max(400, (coolUntil || 0) - Date.now());
+        const t = setTimeout(function () { if (!recRef.current) startRec(); }, wait);
         return function () { clearTimeout(t); };
-      }, [mode, voiceOff, speaking, status, recording, startRec]);
+      }, [mode, voiceOff, speaking, status, recording, coolUntil, startRec]);
 
       const toggleMic = useCallback(function () {
         if (recRef.current) { stopRec(); setVoiceOff(true); }

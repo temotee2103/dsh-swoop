@@ -46,7 +46,7 @@ Swoop brings the same *living, real-time* feel to the harness you already use, a
 
 ## Minimal Siri-like surface
 
-The orb is the whole UI. Click it → it starts listening (`在听…`). No top bar, no chat drawer, no text box — voice only. Speak, then the task runs; when it finishes Swoop **speaks the result aloud** and immediately listens for the next request. Click the orb again (or Esc) to leave; Esc Esc stops a running task.
+The orb is the whole UI. Click it → the mic turns on and **stays on** (`在听…`). No top bar, no chat drawer, no text box — voice only. Speak, then the task runs; when it finishes Swoop **speaks the result aloud** and goes back to listening for the next request on its own. Silence, empty transcripts, an STT hiccup or a duplicate-trigger pause never turn the mic off — it just resumes by itself (errors retry after ~3 s, the runaway brake pauses 8 s then resumes). The mic only stops when you click the orb again or press Esc. Esc Esc stops a running task.
 
 ## Features
 
