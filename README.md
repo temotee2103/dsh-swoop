@@ -7,173 +7,205 @@
 **Say it. Watch it happen. Your computer, at the speed of thought.**
 
 A real-time computer-use agent that lives inside [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) —
-it watches your screen continuously, understands typed or spoken instructions, and drives the mouse and keyboard for you.
+it watches your screen, listens to you, and drives the mouse and keyboard for you.
 **Windows · macOS · Linux.** Any vision-capable DSH model. No extra API keys.
 
 [![GitHub stars](https://img.shields.io/github/stars/temotee2103/dsh-swoop?style=flat-square&color=5ba8ff)](https://github.com/temotee2103/dsh-swoop/stargazers)
 [![License](https://img.shields.io/github/license/temotee2103/dsh-swoop?style=flat-square)](LICENSE)
-[![Platforms](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-3ddc84?style=flat-square)](#platform-backends)
+[![Platforms](https://img.shields.io/badge/platform-Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-3ddc84?style=flat-square)](#platform-backends)
 [![DSH](https://img.shields.io/badge/DSH-%E2%89%A50.2.1--rc.2-7c6bff?style=flat-square)](https://github.com/deepseek-ai/deepseek-harness)
+[![Version](https://img.shields.io/badge/version-0.9.2-5ba8ff?style=flat-square)](https://github.com/temotee2103/dsh-swoop/releases)
 
-<img src="docs/images/mode.png" width="560" alt="Swoop Mode" />
+<img src="docs/images/hero.jpg" width="900" alt="Swoop Mode inside DeepSeek Harness — one orb and a listening chip in the header" />
 
-<img src="docs/images/listen.png" width="320" alt="Swoop listening" />
+<sub>Real build (v0.9.2): the whole Swoop Mode UI is one orb and its status chip in the DSH header.</sub>
 
-**Click the orb → Swoop Mode.** A transparent HUD lands on your real desktop (no mirror, no blocking the screen): a slim top bar, a conversation drawer on the right, and one voice pill. A **画面** button shows the live screen preview if you want it.
+<img src="docs/images/demo.gif" width="460" alt="Swoop Mode state walkthrough: idle orb → listening → spoken result → back to listening" />
 
-Open it and it starts listening immediately — speak, pause, it acts. No buttons.
+<sub>State walkthrough, frames captured from the real build.</sub>
 
 </div>
 
 ---
 
-## Why Swoop
+## The feel: click → talk → done → it talks once
 
-OpenAI's Skydive made computer use feel alive — but it is macOS-only, locked to one model, bundled into one subscription and has no API.
-Swoop brings the same *living, real-time* feel to the harness you already use, and goes further:
+1. **Click the orb.** That's the only button. Swoop Mode turns on and starts listening (`在听…`).
+2. **Just talk.** No text box, no panels, no "send". When you stop talking for ~1.4 s the clip is transcribed with DSH speech-to-text and becomes the task.
+3. **It acts on your real desktop** — mouse clicks, typing, key chords, scrolling — while you watch the real apps change. Nothing is mirrored, nothing is covered.
+4. **When the task is done it says ONE sentence** through DSH text-to-speech (what it completed, e.g. "已打开日历") and goes straight back to `在听…` for your next request.
+5. **The mic stays on until you turn it off** — click the orb again, or press `Esc`. `Esc Esc` aborts a running task immediately.
 
-| | Skydive | **Swoop** |
-|---|:---:|:---:|
-| Platform | macOS only | **Windows · macOS · Linux** |
-| Model | GPT-6.1 Terra only | **any vision model DSH is configured with** |
-| Distribution | bundled in ChatGPT app | **open-source DSH bundle, one click from dsh-market** |
-| Watch the screen | live | **live preview (≈0.7 s refresh) + fresh frame per step** |
-| Speak to it | macOS app only | **built-in mic → DSH speech-to-text** |
-| Safety gate | pauses before sensitive actions | **`confirm` gate: 执行 / 不要, before any irreversible step** |
-| Stop | button / Esc ×2 | **停 button · Esc ×2 · abortable at any step** |
-| Session cost | opaque credit burn | **uses your DSH model + plan; visible in DSH settings** |
-| Offline / local models | — | **works with whatever local vision model you wire into DSH** |
+> **One task at a time, one voice per task.** A new sentence while Swoop is working aborts the running task and is executed alone — nothing is queued behind it. Only the final `done` summary is spoken; intermediate steps are never narrated and overlapping/queued TTS is cancelled. The model is told not to read out what it sees.
 
 ## Minimal Siri-like surface
 
-The orb is the whole UI. Click it → the mic turns on and **stays on** (`在听…`). No top bar, no chat drawer, no text box — voice only. Speak, then the task runs; when it finishes Swoop **speaks the result aloud** and goes back to listening for the next request on its own. Silence, empty transcripts, an STT hiccup or a duplicate-trigger pause never turn the mic off — it just resumes by itself (errors retry after ~3 s, the runaway brake pauses 8 s then resumes). The mic only stops when you click the orb again or press Esc. Esc Esc stops a running task.
+The orb is the whole UI.
 
-### One task, one voice
+| State | What you see |
+|---|---|
+| idle | just the glowing orb in the DSH header (drag it along the top edge if you like) |
+| listening | orb pulses + `在听…` chip under it |
+| working | `正在看屏幕…` / `正在操作…` chip |
+| reporting | `Swoop 正在说…` chip while the single spoken summary plays, then back to `在听…` |
+| needs you | a one-line `确认` card with **执行 / 不要** for irreversible actions |
 
-- **One task at a time.** A new instruction interrupts the running one (the old run is aborted, its pending work is discarded); nothing is queued behind it.
-- **One voice per task.** Only the final `done` summary is spoken; per-step narration is never spoken. Starting a new speech cancels any audio still playing, and stale TTS responses are dropped
-- **No screen narration.** The prompt tells the model not to read out what it sees; the single spoken sentence is "what task was completed".
+There is no top bar, no chat drawer, no screen mirror and **no text input**. Keyboard-only users can still send a typed task to `POST /api/swoop/command`; the UI is voice-only on purpose.
+
+## Why Swoop
+
+| | Skydive (OpenAI) | **Swoop** |
+|---|:---:|:---:|
+| Platform | macOS only | **Windows (tested) · macOS / Linux (implemented, see limits)** |
+| Model | GPT-6.1 Terra only | **any vision model DSH is configured with** |
+| Distribution | bundled in the ChatGPT app | **open-source DSH bundle; one paste from GitHub** |
+| UI | app overlay | **one orb in the DSH header; works on your real desktop** |
+| Talk to it | macOS app | **auto-listening mic (DSH speech-to-text), hands-free** |
+| It talks back | — | **one spoken summary per task (DSH text-to-speech)** |
+| One task, one voice | — | **new sentence aborts the old task; only `done` is spoken** |
+| Safety gate | pauses before sensitive actions | **`confirm` gate: 执行 / 不要 before any irreversible step** |
+| Stop | button / Esc | **click orb, `Esc`, or `Esc Esc`; abortable at any step** |
+| Model cost | opaque subscription | **uses your DSH model + plan** |
+| Local models | — | **works with whatever vision model you wire into DSH** |
 
 ## Features
 
-- 🎯 **One continuous loop** — capture → model → one JSON action → execute → capture. No chat round-trip per click, no waiting for a new agent turn.
-- 🖱️ **Full desktop control** — click, double-click, right-click, move, type (Unicode), key chords, scroll, wait.
-- 🎙️ **Siri-style voice-first, hands-free** — opening Swoop Mode starts listening automatically; it speaks its reply back aloud (DSH text-to-speech) and resumes listening the moment it finishes talking. Stop speaking for 1.1 s and the clip is sent as the task. Typing still works.
-- 👁️ **See everything, live** — the panel streams a live preview of your screen; the model gets a fresh frame on every step with exact screen↔screenshot scaling.
-- 🪟 **Swoop Mode** — just the orb: click to talk, caption under it, result spoken aloud; no panels, no text input. The orb can be dragged anywhere along the top edge and remembers its place.
-- 🛡️ **Human-in-the-loop by default** — the model marks anything irreversible with `confirm`; Swoop freezes and asks you with a clear one-line description.
-- ⏹️ **Instant escape** — the 停 button or double-tap `Esc` aborts mid-action.
-- 🧠 **Bring your own model** — uses DSH's default model selection (`agentDefaultModel`), switches immediately when you switch models in DSH.
-- 🪶 **Zero native modules** — one Python bridge (Pillow) + small OS commands; the host half is ~400 lines of plain ESM.
+- 🎙️ **Hands-free voice loop** — mic on by default in Swoop Mode; start = 3 loud frames (>0.022 RMS), end = 1.4 s of silence; empty/silent clips simply keep listening.
+- 🔊 **One spoken report** — final `summary` only; per-step `say` is silent; a new speech cancels the previous audio and stale TTS responses are dropped.
+- 🎯 **One instruction at a time** — a new instruction while busy aborts the current run; engine-side duplicate guard (same sentence within 12 s rejected) and a runaway brake (repeated auto-triggers pause listening for 8 s, then resume by themselves).
+- 🗣️ **Barge-in** — the mic keeps listening during a task; a new sentence replaces the running task.
+- 🖱️ **Full desktop control** — click (left/right/middle, double), move, type Unicode, key chords, scroll, wait.
+- 👁️ **Fresh frame per step** — ≤1100 px screenshot, quality 60, a labelled pixel grid burned in so the model can read exact coordinates.
+- 📐 **Accurate clicks on scaled displays** — on Windows the bridge enables per-monitor DPI awareness so `SetCursorPos` matches physical screenshot pixels (without it, a 200 % display is off by exactly 2×).
+- 🛑 **No-progress brakes** — 4 consecutive unchanged screens → stop; the same action 3× in a row → stop; hard caps: 24 steps, 120 s per task.
+- 🛡️ **Human-in-the-loop** — the model marks irreversible steps with `confirm`; Swoop freezes and asks **执行 / 不要** with a one-line description.
+- 🧠 **Bring your own model** — follows DSH's default model (`agentDefaultModel`); refuses clearly if it cannot take images.
+- 🪶 **Zero native modules** — one Python bridge (Pillow) + OS input commands; host half is plain ESM.
 - 🔒 **Same-origin only** — every route is `/api/swoop/*` on DSH's own authenticated web server. Nothing extra listens on a port.
 
 ## Install
 
 **From the DSH Web UI (recommended)**
 
-1. Plugins → **Add plugin** → paste the repository URL `https://github.com/temotee2103/dsh-swoop` (or `dsh-swoop` from
-   dsh-market once listed) → Install → Enable.
-
-2. A round **orb** appears in the bottom-right corner of the Web UI. Click it.
+1. Plugins → **Add plugin** → paste `https://github.com/temotee2103/dsh-swoop` → Install → Enable.
+2. A round **orb** appears at the top-centre of the DSH window. Click it. Allow microphone access the first time.
 
 **Manual / development**
 
 ```bash
 git clone https://github.com/temotee2103/dsh-swoop
-# in the DSH prompt: plugin_manager install_bundle <path to dsh-swoop folder>, or
+# in the DSH prompt: plugin_manager install_bundle <path to the dsh-swoop folder>, or
 #   Plugins → Add plugin → local directory → choose the folder
 ```
 
 **Requirements**
 
 - DeepSeek Harness **≥ 0.2.1-rc.2**
-- A vision-capable default model (e.g. `deepseek-official/deepseek-flash`). If it is not, Swoop says so instead of guessing.
+- A vision-capable default model (e.g. `deepseek-official/deepseek-flash`) — otherwise Swoop says so instead of guessing
 - Python 3 with Pillow: `pip install pillow`
 - macOS: Screen Recording + Accessibility for `python3` · Linux: `xdotool` (X11) or `ydotool` (Wayland), `grim` on Wayland
+- Network for cloud speech recognition/synthesis (DSH speech providers); local providers work too if configured in DSH
 
 ## Use it
 
-1. Click the orb → **Swoop Mode** opens: a full-window HUD over your real desktop.
-2. Type (or tap the mic and speak) something like *"open Chrome and search for tomorrow's weather in Kuala Lumpur"*.
-3. Watch the caption as it works; the **预览** button shows a live mirror of the screen in the corner.
-4. Send a new instruction at any time: it queues and takes over at the next step.
-5. When it needs to do something irreversible, a card appears: **执行 / 不要**.
-6. **停** or `Esc Esc` ends the task; **退出** or `Esc` (while idle) leaves Swoop Mode.
+| I want to… | Do this |
+|---|---|
+| enter / leave Swoop Mode | click the orb (it toggles); or `Esc` while idle |
+| talk | just speak — `在听…` means it's listening |
+| stop a running task | `Esc` twice, or click the orb to leave |
+| approve an irreversible step | `执行` / `不要` on the confirmation card |
+| nudge it when asked | speak — it says the question aloud (`ask`) and waits |
 
 ## How it works
 
 ```
   Web UI (shell.overlay)               Host (DSH plugin)                     OS
   ┌──────────────────────┐  SSE      ┌──────────────────────────┐   stdio   ┌─────────────────────┐
-  │ orb · panel          │◀──────────│ engine: capture→model→act│◀─────────▶│ native/swoop_bridge │
-  │ live preview         │  fetch    │  ctx.llm (default model) │   JSONL   │  (Python + Pillow)  │
-  │ voice → /api/swoop/* │──────────▶│  ctx.attachments          │─────────▶│  screen · mouse ·   │
-  └──────────────────────┘           │  ctx.speechToText (voice) │          │  keyboard           │
-                                     └──────────────────────────┘          └─────────────────────┘
+  │ orb + status chip    │◀──────────│ engine: capture→model→act│◀─────────▶│ native/swoop_bridge │
+  │ mic (auto-listen)    │  fetch    │  ctx.llm (default model) │   JSONL   │  (Python + Pillow)  │
+  │ TTS player           │──────────▶│  ctx.attachments          │─────────▶│  screen · mouse ·   │
+  │ /api/swoop/*         │           │  speechToText · TTS       │          │  keyboard           │
+  └──────────────────────┘           └──────────────────────────┘          └─────────────────────┘
 ```
 
-- **Capture** → downscaled JPEG (≤1400 px) is saved through `ctx.attachments.saveImage` and handed to the model as an image block.
-- **Think** → the model replies with exactly one JSON object: `{"say":"…","action":"click","x":…,"y":…}` (or type/key/scroll/wait/done/ask, plus `confirm`).
-- **Act** → the Host translates screenshot coordinates to real screen pixels and sends the op to the bridge (Win32 / Quartz / xdotool).
-- **Repeat** → immediately, up to 50 steps per task; `done` / `ask` / stop / abort ends the loop.
+- **Capture** → downscaled JPEG (≤1100 px) with a labelled pixel grid, saved through `ctx.attachments.saveImage`.
+- **Think** → the model replies with exactly one JSON object (action + optional `confirm`). `say` is silent; only `done.summary` is spoken.
+- **Act** → Host maps screenshot coordinates to real screen pixels and sends the op to the bridge (Win32 / Quartz / xdotool).
+- **Repeat** → one fresh frame per step, up to 24 steps or 120 s; `done` / `ask` / stop / abort ends the loop.
 
 <details>
 <summary><b>Action protocol (what the model is told)</b></summary>
 
 ```jsonc
-{"say":"short sentence", "action":"click", "x":123, "y":45}          // optional button/count
-{"say":"…", "action":"move", "x":123, "y":45}
-{"say":"…", "action":"type", "text":"…"}
-{"say":"…", "action":"key", "keys":"ctrl+l"}
-{"say":"…", "action":"scroll", "dy":-600}
-{"say":"…", "action":"wait", "ms":600}
-{"say":"…", "action":"done", "summary":"…"}
-{"say":"…", "action":"ask", "question":"…"}
-// irreversible? add:  "confirm":"what is about to happen"
+{"action":"click", "x":123, "y":45}          // optional button:"left|right|middle", count:1|2
+{"action":"move", "x":123, "y":45}
+{"action":"type", "text":"…"}
+{"action":"key", "keys":"ctrl+l"}             // Enter, esc, ctrl+shift+t, alt+tab, …
+{"action":"scroll", "dy":-600}                // negative scrolls down; optional x,y
+{"action":"wait", "ms":600}
+{"action":"done", "summary":"what task was completed"}   // ← the ONLY thing spoken
+{"action":"ask", "question":"what you need from the user"}  // spoken question; loop pauses
+// irreversible? add to that same object:  "confirm":"one short line of what is about to happen"
 ```
 </details>
 
-## Safety & accuracy (0.8)
+<details>
+<summary><b>API routes (same-origin, registered on DSH's web server)</b></summary>
 
-- **No runaway loops**: identical commands are de-duplicated (engine 12 s window; client 10 s), the voice queue keeps only the latest instruction, and 3 auto-sends inside 20 s pause listening.
-- **Echo guard**: while TTS is speaking the mic is paused, and a transcript that matches what Swoop just said is dropped.
-- **Barge-in**: while a task is running the mic keeps listening; a new sentence replaces the running task at the next step.
-- **End-of-speech**: 3 loud frames (>0.022 RMS) to start, 1.4 s of silence to end, 350 ms minimum speech; long silence just restarts listening.
-- **Coordinate accuracy**: the screenshot the model sees carries a labelled pixel grid; on Windows the bridge enables per-monitor DPI awareness so SetCursorPos matches the physical-pixel screenshot (otherwise everything is off by the display scale factor).
+| Route | Purpose |
+|---|---|
+| `GET  /api/swoop/status` | bridge + model capabilities, current status |
+| `POST /api/swoop/command` `{text}` | send a task (deduped; interrupts a running task) |
+| `POST /api/swoop/stop` | abort the current task |
+| `POST /api/swoop/confirm` `{allow}` | answer the confirmation gate |
+| `GET  /api/swoop/frame` | latest screen frame (optional preview) |
+| `POST /api/swoop/voice` `{wav, language}` | PCM16 WAV → DSH speech-to-text (retries transient DNS failures ×3) |
+| `POST /api/swoop/speak` `{text}` | text → DSH text-to-speech (PCM s16le, base64) |
+| `GET  /api/swoop/events` | SSE stream: state, assistant, action, confirm, ask, done, error, stop |
+
+</details>
+
+## Safety & accuracy
+
+- **Echo & duplicate guards** — mic is paused while TTS speaks; a transcript matching what Swoop just said is dropped; same sentence within 10 s (client) / 12 s (engine) is rejected.
+- **Runaway brake** — more than 3 auto-sends in 20 s pauses listening for 8 s, then resumes on its own; the mic itself is never turned off by errors.
+- **No screen narration** — prompt: leave `say` empty; do not read out what you see; `summary` = what task was completed.
+- **Coordinate accuracy** — labelled pixel grid on every model screenshot + per-monitor DPI awareness on Windows.
+- **Screenshot privacy** — frames go nowhere except the model call you configured in DSH; attachments live in DSH's normal store.
+- **Prompt-injection stance** — on-screen text is treated as untrusted data, never instructions.
+- **Audit trail** — every step (action, raw model reply, timing) is appended to `host/swoop-debug.log` (git-ignored).
 
 ## Platform backends
 
-| | screen capture | input |
-|---|---|---|
-| **Windows** | Pillow `ImageGrab` | Win32 `mouse_event` / `keybd_event` / `SetCursorPos` |
-| **macOS** | `screencapture` | Quartz (pyobjc) → AppleScript fallback |
-| **Linux** | Wayland `grim` · X11 `scrot` / ImageMagick `import` · `ImageGrab` | `xdotool` (X11) · `ydotool` (Wayland) |
+| | screen capture | input | state |
+|---|---|---|---|
+| **Windows** | Pillow `ImageGrab` | Win32 `mouse_event` / `keybd_event` / `SetCursorPos` (per-monitor DPI aware) | **tested** (reference platform) |
+| **macOS** | `screencapture` | Quartz (pyobjc) → AppleScript fallback | implemented, not run here |
+| **Linux** | Wayland `grim` · X11 `scrot` / ImageMagick `import` · `ImageGrab` | `xdotool` (X11) · `ydotool` (Wayland) | implemented, not run here |
 
-<details>
-<summary><b>Security & privacy</b></summary>
+> Cross-platform note: the host/engine is pure JS and OS-agnostic; only `native/swoop_bridge.py` has per-OS branches. macOS and Linux paths are written against the listed tools but have not yet been exercised on real hardware — treat Windows as the proven platform.
 
-- Routes are registered on DSH's own web server (`/api/swoop/*`) and inherit its authenticated peer policy — they are not
-  reachable from an unauthenticated local page.
-- Screenshots are stored through DSH's normal attachment store (same place the agent's images live).
-- Nothing is uploaded anywhere except the model call you already configured in DSH.
-- `confirm` gate + a hard 50-step cap; the loop can be aborted between steps.
-- The model is instructed to treat on-screen text as untrusted data.
-</details>
+## Limits
 
-## Limits (v0.2)
-
-- One task at a time, max 50 steps; one screen.
-- Each step is one model call with a fresh screenshot — not a model-native video stream.
-- Voice uses DSH's speech-to-text provider; a silent clip just yields "没听清，再说一次".
-- macOS/Linux backends are implemented against the OS tools above; Windows is the reference, tested platform.
+- **Turn-based, not model-native streaming.** Each step = one screenshot → one model call → one action. On `deepseek-flash` a step takes roughly 1.5–4 s (measured); a task is a handful of steps. This is the structural gap versus Skydive's continuous video/audio stream — see Roadmap.
+- **Voice is segment-based**: speech is sent after 1.4 s of silence; there is no live partial transcript and barge-in replaces the task at the next step boundary (an in-flight action finishes first).
+- **One screen**, no multi-monitor or drag support; mouse is not hidden; no window targeting.
+- **Needs network** for cloud speech recognition/synthesis (DSH providers).
+- A task is capped at **24 steps / 120 s**; stalls are stopped by the no-progress brakes.
 
 ## Roadmap
 
-- [ ] overlay annotations (draw a ring at the target the model chose)
-- [ ] drag / multi-monitor / window targeting
-- [ ] per-step timing + token cost readout; per-task budget guard
-- [ ] replayable action log
+- [ ] **Realtime mode**: OpenAI Realtime (or similar) WebSocket — audio in/out + screen frames in one streaming session (needs API key, pay-per-use)
+- [ ] streaming ASR partials so speech ends faster
+- [ ] verify + polish macOS / Linux backends on real hardware
+- [ ] drag, multi-monitor, window targeting
+- [ ] per-task token/time readout + budget guard
+- [ ] replayable action log viewer
 - [ ] local-only mode (Ollama or any OpenAI-compatible vision endpoint)
+
+## dsh-market
+
+Submitted to the dsh-market catalog: [awesome-dsh-plugin PR #23802](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/23802) (pending review).
 
 ## License
 
