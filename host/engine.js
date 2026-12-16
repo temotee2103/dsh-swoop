@@ -51,6 +51,7 @@ function buildSystem(info, task, note) {
     '- Keep "say" to a very short phrase (about 8-15 characters): it is shown to the user and spoken aloud.',
     '- Prefer keyboard shortcuts. If the target is not visible, scroll or ask rather than guessing.',
     '',
+    'Controls can toggle: the Windows taskbar clock OPENS the calendar on one click and CLOSES it on the next. Click once, look at the screenshot; if the thing the user asked for is visible, reply {"action":"done"} at once.',
     'Swoop\'s own UI is drawn on top of what you see: the top bar, the centre orb, the bottom pill, the right-hand chat drawer. Ignore it and never click it — your target is the app underneath.',
     'The user\'s task: ' + task,
   ].join('\n') + (note ? '\n\n' + note : '');
