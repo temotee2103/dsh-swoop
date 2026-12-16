@@ -42,7 +42,7 @@ window.__ModuleLoader__.load({
 @keyframes sw-ring{ 0%{ transform:scale(.95); opacity:.9 } 100%{ transform:scale(1.55); opacity:0 } }
 @keyframes sw-pulse-rec{ 0%{ box-shadow:0 0 0 0 rgba(255,80,70,.55), 0 10px 34px rgba(60,120,255,.45) } 70%{ box-shadow:0 0 0 22px rgba(255,80,70,0), 0 10px 34px rgba(60,120,255,.45) } 100%{ box-shadow:0 0 0 0 rgba(255,80,70,0), 0 10px 34px rgba(60,120,255,.45) } }
 
-.sw-mode{ position:fixed; inset:0; z-index:80; pointer-events:auto; background:rgba(6,10,18,.6); backdrop-filter:blur(24px) saturate(1.15); -webkit-backdrop-filter:blur(24px) saturate(1.15); overflow:hidden;
+.sw-mode{ position:fixed; inset:0; z-index:80; pointer-events:none; background:transparent; overflow:hidden;
   font:inherit; color:#f2f5fb; animation:sw-in .22s ease both; }
 @keyframes sw-in{ from{ opacity:0 } to{ opacity:1 } }
 .sw-stage{ position:absolute; inset:0; width:100%; height:100%; object-fit:contain; background:#05070d; }

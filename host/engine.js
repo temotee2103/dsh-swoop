@@ -1,5 +1,11 @@
 /** The Swoop loop: capture → model → act, repeated until done. */
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
+import { appendFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+
+const DEBUG_LOG = path.join(path.dirname(fileURLToPath(import.meta.url)), 'swoop-debug.log');
+function dbg(obj) { try { appendFileSync(DEBUG_LOG, JSON.stringify({ t: new Date().toISOString(), ...obj }) + '\n'); } catch {} }
 
 const MAX_STEPS = 50;
 const MAX_SCREENSHOT_WIDTH = 1400;
@@ -14,7 +20,7 @@ function pickDefaultModel(ctx) {
   return null;
 }
 
-function buildSystem(info, task) {
+function buildSystem(info, task, note) {
   const { width, height, screenWidth, screenHeight } = info;
   return [
     'You are Swoop inside DeepSeek Harness: you watch the user\'s screen and act on it.',
@@ -44,8 +50,9 @@ function buildSystem(info, task) {
     '- Keep "say" to one short sentence: it is shown to the user.',
     '- Prefer keyboard shortcuts. If the target is not visible, scroll or ask rather than guessing.',
     '',
+    'Swoop\'s own UI is drawn on top of what you see: the top bar, the centre orb, the bottom pill, the right-hand chat drawer. Ignore it and never click it — your target is the app underneath.',
     'The user\'s task: ' + task,
-  ].join('\n');
+  ].join('\n') + (note ? '\n\n' + note : '');
 }
 
 function extractJson(text) {
@@ -257,6 +264,7 @@ export function createEngine({ ctx, bridge, log }) {
     emit('state', { state: status, task });
 
     try {
+      let prevHash = ''; let unchanged = 0; let lastActKey = ''; let sameAct = 0;
       while (!signal.aborted && steps < MAX_STEPS) {
         steps++;
         if (pending.length) {
@@ -266,7 +274,18 @@ export function createEngine({ ctx, bridge, log }) {
         }
         emit('state', { state: 'thinking', step: steps });
         const shot = await capture({ grid: true });
-        const sys = buildSystem({ width: shot.width, height: shot.height, screenWidth: shot.screenWidth, screenHeight: shot.screenHeight }, task || '');
+        const hash = createHash('sha1').update(shot.data).digest('hex');
+        if (steps > 1 && hash === prevHash) unchanged++; else unchanged = 0;
+        prevHash = hash;
+        if (unchanged >= 4) {
+          lastError = '画面连续 4 步没有变化，已停止（可能被遮挡或点不中）';
+          emit('error', { error: lastError });
+          break;
+        }
+        const note = unchanged >= 1
+          ? 'Note: the screenshot has not changed since your last action. Do not repeat the same click. Pick a different target or a different approach (keyboard, scrolling, focus). If you cannot progress, use "ask".'
+          : undefined;
+        const sys = buildSystem({ width: shot.width, height: shot.height, screenWidth: shot.screenWidth, screenHeight: shot.screenHeight }, task || '', note);
         let result;
         try {
           result = await callModel(sel, sys, shot, signal);
@@ -298,6 +317,17 @@ export function createEngine({ ctx, bridge, log }) {
         }
 
         lastAction = action;
+        {
+          const actKey = JSON.stringify({ a: action.action, x: action.x, y: action.y, text: action.text, keys: action.keys, dy: action.dy });
+          if (actKey === lastActKey) sameAct++; else sameAct = 0;
+          lastActKey = actKey;
+          dbg({ step: steps, shot: shot.width + 'x' + shot.height, unchanged, action, raw: String(result.text || '').slice(0, 600), say });
+          if (sameAct >= 3) {
+            lastError = '同一个动作重复了 3 次，已停止（没有进展）';
+            emit('error', { error: lastError });
+            break;
+          }
+        }
         if (action.confirm) {
           emit('confirm-request', { confirm: String(action.confirm), action });
           const allow = await waitConfirm(String(action.confirm));

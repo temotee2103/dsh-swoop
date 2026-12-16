@@ -5,3 +5,4 @@ __pycache__/
 .env.*
 STATE.md
 .DS_Store
+host/swoop-debug.log
