@@ -226,6 +226,10 @@ window.__ModuleLoader__.load({
       const statusRef = useRef('idle');
       modeRef.current = mode;
       const seq = useRef(0);
+      const echoRef = useRef([]);
+      const lastSentRef = useRef(null);
+      const sendTimesRef = useRef([]);
+      const discardRef = useRef(null);
 
       function addMsg(role, text) {
         const id = ++seq.current;
@@ -331,6 +335,7 @@ window.__ModuleLoader__.load({
         try { r.proc.disconnect(); r.src.disconnect(); r.stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
         try { r.ac.close(); } catch (e) {}
       }, []);
+      discardRef.current = discardRec;
 
       const lastSpokenRef = useRef('');
       const speak = useCallback(async function (text) {
@@ -338,6 +343,8 @@ window.__ModuleLoader__.load({
         if (!t || t === lastSpokenRef.current) return;
         lastSpokenRef.current = t;
         try {
+          echoRef.current.push({ n: String(t).replace(/\s+/g, '').replace(/[，。！？,.!?、；;：:]/g, ''), at: Date.now() });
+          if (echoRef.current.length > 10) echoRef.current.shift();
           discardRec();
           const j = await post('speak', { text: t });
           if (!j || !j.ok || !j.pcm) return;
@@ -371,9 +378,26 @@ window.__ModuleLoader__.load({
         if (!r.chunks.length) return;
         const wav = encodeWav(r.chunks, r.rate);
         const j = await post('voice', { wav: bytesToBase64(wav), language: 'auto' });
-        if (j && j.ok && j.text) { sendTextRef.current(j.text); }
-        else if (j && j.ok) { addMsg('sys', '没听清，点一下麦克风继续说'); setVoiceOff(true); }
-        else { addMsg('err', (j && j.error) || '语音识别失败'); setVoiceOff(true); }
+        if (!(j && j.ok && j.text)) {
+          if (j && j.ok) { addMsg('sys', '没听清，点一下麦克风继续说'); setVoiceOff(true); }
+          else { addMsg('err', (j && j.error) || '语音识别失败'); setVoiceOff(true); }
+          return;
+        }
+        const text = String(j.text).trim();
+        const norm = function (t) { return String(t || '').replace(/\s+/g, '').replace(/[，。！？,.!?、；;：:]/g, ''); };
+        const nt = norm(text);
+        const now = Date.now();
+        // echo guard: ignore what TTS just said
+        if (echoRef.current.some(function (x) { return now - x.at < 15000 && x.n && (x.n.indexOf(nt) >= 0 || nt.indexOf(x.n) >= 0); })) return;
+        // duplicate guard
+        if (lastSentRef.current && lastSentRef.current.text === nt && now - lastSentRef.current.at < 10000) return;
+        // runaway guard
+        sendTimesRef.current.push(now);
+        sendTimesRef.current = sendTimesRef.current.filter(function (t) { return now - t < 20000; });
+        if (sendTimesRef.current.length > 3) { addMsg('sys', '语音已暂停：检测到重复触发，点一下麦克风继续'); setVoiceOff(true); return; }
+        lastSentRef.current = { text: nt, at: now };
+        // barge-in: if Swoop is busy the engine replaces its task at the next step
+        sendTextRef.current(text);
       }, []);
       finalizeRec.current = stopRec;
 
@@ -406,13 +430,18 @@ window.__ModuleLoader__.load({
             const rms = Math.sqrt(sum / (buf.length / 2));
             const now = Date.now();
             const v = rec.vad;
-            if (rms > 0.012) { v.speaking = true; v.lastVoice = now; }
+            if (rms > 0.022) {
+              v.loud = (v.loud || 0) + 1;
+              if (!v.speaking && v.loud >= 3) { v.speaking = true; v.speechStart = now; }
+              v.lastVoice = now;
+            } else { v.loud = 0; }
             if (now - v.lastLevel > 110) {
               v.lastLevel = now;
               setLevel(Math.min(1, rms * 9));
             }
-            if (v.speaking && now - v.lastVoice > 1100) { finalizeRec.current && finalizeRec.current(); return; }
-            if (now - v.startAt > 45000) { finalizeRec.current && finalizeRec.current(); }
+            if (v.speaking && now - v.lastVoice > 1400) { finalizeRec.current && finalizeRec.current(); return; }
+            if (v.speaking && now - v.startAt > 45000) { finalizeRec.current && finalizeRec.current(); }
+            if (!v.speaking && now - v.startAt > 20000) { discardRef.current && discardRef.current(); }
           };
           src.connect(proc); proc.connect(ac.destination);
           recRef.current = rec;
@@ -426,17 +455,12 @@ window.__ModuleLoader__.load({
       // auto-listen: when Swoop Mode opens, and again after each task settles
       const autoRef = useRef(false);
       useEffect(function () {
-        if (!mode) { autoRef.current = false; return undefined; }
-        if (voiceOff) return undefined;
-        if (speaking) { autoRef.current = false; return undefined; }
-        if (!recRef.current && status === 'idle' && !autoRef.current) {
-          autoRef.current = true;
-          const t = setTimeout(function () { startRec(); }, 300);
-          return function () { clearTimeout(t); };
-        }
-        if (status !== 'idle') autoRef.current = false;
-        return undefined;
-      }, [mode, status, voiceOff, speaking, startRec]);
+        if (!mode) return undefined;
+        if (voiceOff || speaking) return undefined;
+        if (recRef.current) return undefined;
+        const t = setTimeout(function () { if (!recRef.current) startRec(); }, 400);
+        return function () { clearTimeout(t); };
+      }, [mode, voiceOff, speaking, status, recording, startRec]);
 
       const toggleMic = useCallback(function () {
         if (recRef.current) { stopRec(); setVoiceOff(true); }

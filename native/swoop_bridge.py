@@ -78,7 +78,34 @@ def grab_linux():
     return grab_pil()
 
 
-def capture(max_width=1400, quality=72):
+def add_grid(im):
+    """Draw a labelled pixel grid on the screenshot so the model can read exact pixel coordinates."""
+    try:
+        from PIL import ImageDraw, ImageFont
+    except Exception:
+        return im
+    w, h = im.size
+    d = ImageDraw.Draw(im)
+    stepx = max(100, int(round(w / 7.0 / 100.0)) * 100)
+    stepy = max(100, int(round(h / 5.0 / 100.0)) * 100)
+    try:
+        font = ImageFont.load_default(size=max(16, w // 70))
+    except Exception:
+        font = ImageFont.load_default()
+    for x in range(0, w, stepx):
+        d.line([(x, 0), (x, h)], fill=(255, 60, 60), width=1)
+        for (tx, ty) in ((x + 2, 2), (x + 2, h - 22)):
+            d.text((tx + 1, ty + 1), str(x), fill=(0, 0, 0), font=font)
+            d.text((tx, ty), str(x), fill=(255, 240, 60), font=font)
+    for y in range(0, h, stepy):
+        d.line([(0, y), (w, y)], fill=(255, 60, 60), width=1)
+        for (tx, ty) in ((2, y + 2), (w - 70, y + 2)):
+            d.text((tx + 1, ty + 1), str(y), fill=(0, 0, 0), font=font)
+            d.text((tx, ty), str(y), fill=(255, 240, 60), font=font)
+    return im
+
+
+def capture(max_width=1400, quality=72, grid=False):
     if PLATFORM.startswith("win") or (OS_NAME == "linux" and not os.environ.get("WAYLAND_DISPLAY") and not shutil.which("scrot") and not shutil.which("import")):
         im = grab_pil()
     elif OS_NAME == "macos":
@@ -92,6 +119,12 @@ def capture(max_width=1400, quality=72):
     if sw > max_width:
         ratio = max_width / float(sw)
         im = im.resize((max_width, max(1, int(sh * ratio))), Image.LANCZOS if hasattr(im, 'LANCZOS') else 1)
+    if grid:
+        try:
+            im = im.convert('RGB')
+            im = add_grid(im)
+        except Exception:
+            pass
     buf = io.BytesIO()
     im.save(buf, "JPEG", quality=int(quality or 72))
     return {"w": im.size[0], "h": im.size[1], "sw": sw, "sh": sh,
@@ -102,6 +135,15 @@ def capture(max_width=1400, quality=72):
 
 def _win_input():
     import ctypes
+    # Without per-monitor DPI awareness SetCursorPos receives logical pixels while
+    # the screenshot is physical pixels (e.g. 3120x2080 on a 200% display) -> mis-clicks.
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)
+    except Exception:
+        try:
+            ctypes.windll.user32.SetProcessDPIAware()
+        except Exception:
+            pass
     u = ctypes.windll.user32
 
     VK = {
@@ -371,7 +413,7 @@ def main():
             if op == "ping":
                 res = {"pong": True}
             elif op == "capture":
-                res = capture(req.get("maxWidth", 1400), req.get("quality", 72))
+                res = capture(req.get("maxWidth", 1400), req.get("quality", 72), bool(req.get("grid", False)))
             elif op == "cursor":
                 x, y = inp["cursor"]()
                 res = {"x": x, "y": y}

@@ -123,6 +123,14 @@ git clone https://github.com/temotee2103/dsh-swoop
 ```
 </details>
 
+## Safety & accuracy (0.8)
+
+- **No runaway loops**: identical commands are de-duplicated (engine 12 s window; client 10 s), the voice queue keeps only the latest instruction, and 3 auto-sends inside 20 s pause listening.
+- **Echo guard**: while TTS is speaking the mic is paused, and a transcript that matches what Swoop just said is dropped.
+- **Barge-in**: while a task is running the mic keeps listening; a new sentence replaces the running task at the next step.
+- **End-of-speech**: 3 loud frames (>0.022 RMS) to start, 1.4 s of silence to end, 350 ms minimum speech; long silence just restarts listening.
+- **Coordinate accuracy**: the screenshot the model sees carries a labelled pixel grid; on Windows the bridge enables per-monitor DPI awareness so SetCursorPos matches the physical-pixel screenshot (otherwise everything is off by the display scale factor).
+
 ## Platform backends
 
 | | screen capture | input |

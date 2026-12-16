@@ -112,8 +112,8 @@ export class NativeBridge {
     });
   }
 
-  async capture({ maxWidth = 1400, quality = 72 } = {}) {
-    const r = await this.request('capture', { maxWidth, quality }, 20000);
+  async capture({ maxWidth = 1400, quality = 72, grid = false } = {}) {
+    const r = await this.request('capture', { maxWidth, quality, grid: !!grid }, 20000);
     return { data: Buffer.from(r.data, 'base64'), width: r.w, height: r.h, screenWidth: r.sw, screenHeight: r.sh, mime: r.mime };
   }
 

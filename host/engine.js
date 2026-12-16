@@ -21,6 +21,7 @@ function buildSystem(info, task) {
     'You receive one screenshot per turn. Reply with exactly ONE JSON object and nothing else.',
     `You see a ${width}×${height} screenshot of a ${screenWidth}×${screenHeight} desktop.`,
     `Give x/y in the SCREENSHOT's pixel space (0..${width - 1}, 0..${height - 1}) — the host scales them to the real screen for you.`,
+    'The screenshot has a red coordinate grid; the yellow numbers on the top and left edges are pixel coordinates in this image. Use them to read positions precisely.',
     '',
     'Actions (one per reply):',
     '  {"say":"short sentence", "action":"click", "x":123, "y":45}      optional "button":"left|right|middle", "count":1|2',
@@ -91,6 +92,7 @@ export function createEngine({ ctx, bridge, log }) {
   let latestShot = null;     // { data, width, height, screenWidth, screenHeight, at }
   let lastModelText = '';
   let info = null;           // bridge capabilities + model info
+  let lastAccepted = ''; let lastAcceptedAt = 0;
 
   function emit(type, payload = {}) {
     const ev = { type, at: Date.now(), ...payload };
@@ -141,7 +143,7 @@ export function createEngine({ ctx, bridge, log }) {
       const ready = await bridge.start();
       if (ready) info = { ...(info || {}), ...ready };
     }
-    const shot = await bridge.capture({ maxWidth: opts.maxWidth || MAX_SCREENSHOT_WIDTH, quality: opts.quality || 70 });
+    const shot = await bridge.capture({ maxWidth: opts.maxWidth || MAX_SCREENSHOT_WIDTH, quality: opts.quality || 70, grid: Boolean(opts.grid) });
     latestShot = shot;
     return shot;
   }
@@ -263,7 +265,7 @@ export function createEngine({ ctx, bridge, log }) {
           emit('task', { task });
         }
         emit('state', { state: 'thinking', step: steps });
-        const shot = await capture();
+        const shot = await capture({ grid: true });
         const sys = buildSystem({ width: shot.width, height: shot.height, screenWidth: shot.screenWidth, screenHeight: shot.screenHeight }, task || '');
         let result;
         try {
@@ -328,11 +330,19 @@ export function createEngine({ ctx, bridge, log }) {
 
   async function command(text) {
     if (!text || !String(text).trim()) return { accepted: false };
+    const t = String(text).trim();
+    const now = Date.now();
+    // guard against voice-echo / duplicate submissions
+    if (t === lastAccepted && now - lastAcceptedAt < 12000) return { accepted: false, duplicate: true };
     if (status !== 'idle') {
-      queueInstruction(String(text));
+      if (t === task || pending.includes(t)) return { accepted: false, duplicate: true };
+      pending = [t];
+      lastAccepted = t; lastAcceptedAt = now;
+      emit('queued', { count: pending.length });
       return { accepted: true, queued: true };
     }
-    task = String(text);
+    lastAccepted = t; lastAcceptedAt = now;
+    task = t;
     steps = 0;
     void run();
     return { accepted: true };
