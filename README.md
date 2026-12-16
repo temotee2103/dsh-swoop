@@ -44,13 +44,17 @@ Swoop brings the same *living, real-time* feel to the harness you already use, a
 | Session cost | opaque credit burn | **uses your DSH model + plan; visible in DSH settings** |
 | Offline / local models | — | **works with whatever local vision model you wire into DSH** |
 
+## Minimal Siri-like surface
+
+The orb is the whole UI. Click it → it starts listening (`在听…`). No top bar, no chat drawer, no text box — voice only. Speak, then the task runs; when it finishes Swoop **speaks the result aloud** and immediately listens for the next request. Click the orb again (or Esc) to leave; Esc Esc stops a running task.
+
 ## Features
 
 - 🎯 **One continuous loop** — capture → model → one JSON action → execute → capture. No chat round-trip per click, no waiting for a new agent turn.
 - 🖱️ **Full desktop control** — click, double-click, right-click, move, type (Unicode), key chords, scroll, wait.
 - 🎙️ **Siri-style voice-first, hands-free** — opening Swoop Mode starts listening automatically; it speaks its reply back aloud (DSH text-to-speech) and resumes listening the moment it finishes talking. Stop speaking for 1.1 s and the clip is sent as the task. Typing still works.
 - 👁️ **See everything, live** — the panel streams a live preview of your screen; the model gets a fresh frame on every step with exact screen↔screenshot scaling.
-- 🪟 **Swoop Mode** — a Siri-like full-screen voice mode: blurred backdrop, one big glowing orb in the centre with live level rings, one caption line; optional live screen preview (**画面**) and transcript (**记录**), both hidden by default. The orb can be dragged anywhere along the top edge and remembers its place.
+- 🪟 **Swoop Mode** — just the orb: click to talk, caption under it, result spoken aloud; no panels, no text input. The orb can be dragged anywhere along the top edge and remembers its place.
 - 🛡️ **Human-in-the-loop by default** — the model marks anything irreversible with `confirm`; Swoop freezes and asks you with a clear one-line description.
 - ⏹️ **Instant escape** — the 停 button or double-tap `Esc` aborts mid-action.
 - 🧠 **Bring your own model** — uses DSH's default model selection (`agentDefaultModel`), switches immediately when you switch models in DSH.
