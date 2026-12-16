@@ -19,8 +19,8 @@ function buildSystem(info, task) {
   return [
     'You are Swoop inside DeepSeek Harness: you watch the user\'s screen and act on it.',
     'You receive one screenshot per turn. Reply with exactly ONE JSON object and nothing else.',
-    `The screenshot is ${width}×${height} pixels; the real screen is ${screenWidth}×${screenHeight} pixels.`,
-    'Give coordinates in REAL SCREEN pixels (0..screenWidth-1, 0..screenHeight-1).',
+    `You see a ${width}×${height} screenshot of a ${screenWidth}×${screenHeight} desktop.`,
+    `Give x/y in the SCREENSHOT's pixel space (0..${width - 1}, 0..${height - 1}) — the host scales them to the real screen for you.`,
     '',
     'Actions (one per reply):',
     '  {"say":"short sentence", "action":"click", "x":123, "y":45}      optional "button":"left|right|middle", "count":1|2',

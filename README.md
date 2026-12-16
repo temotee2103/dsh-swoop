@@ -19,8 +19,9 @@ it watches your screen continuously, understands typed or spoken instructions, a
 
 <img src="docs/images/listen.png" width="320" alt="Swoop listening" />
 
-**Click the orb → Swoop Mode.** A transparent HUD lands on your desktop: one glowing orb, one input pill,
-one live caption. The screen behind it is your real desktop — Swoop works on it directly.
+**Click the orb → Swoop Mode.** A transparent HUD lands on your real desktop (no mirror, no blocking the screen): a slim top bar, a conversation drawer on the right, and one voice pill. A **画面** button shows the live screen preview if you want it.
+
+Open it and it starts listening immediately — speak, pause, it acts. No buttons.
 
 </div>
 
@@ -49,7 +50,7 @@ Swoop brings the same *living, real-time* feel to the harness you already use, a
 - 🖱️ **Full desktop control** — click, double-click, right-click, move, type (Unicode), key chords, scroll, wait.
 - 🎙️ **Voice-first, hands-free** — opening Swoop Mode starts listening automatically. Speak; when you stop talking (1.1 s of silence) the clip is transcribed by DSH speech-to-text and sent as the task. When the task settles it starts listening again. Typing still works.
 - 👁️ **See everything, live** — the panel streams a live preview of your screen; the model gets a fresh frame on every step with exact screen↔screenshot scaling.
-- 🪟 **Swoop Mode** — a transparent HUD (top bar + input pill + captions) laid over your real desktop; the orb can be dragged anywhere along the top edge and remembers its place.
+- 🪟 **Swoop Mode** — a transparent HUD over your real desktop: top bar + conversation drawer + voice pill; optional live screen preview (**画面**). The orb can be dragged anywhere along the top edge and remembers its place.
 - 🛡️ **Human-in-the-loop by default** — the model marks anything irreversible with `confirm`; Swoop freezes and asks you with a clear one-line description.
 - ⏹️ **Instant escape** — the 停 button or double-tap `Esc` aborts mid-action.
 - 🧠 **Bring your own model** — uses DSH's default model selection (`agentDefaultModel`), switches immediately when you switch models in DSH.

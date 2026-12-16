@@ -42,11 +42,11 @@ window.__ModuleLoader__.load({
 @keyframes sw-ring{ 0%{ transform:scale(.95); opacity:.9 } 100%{ transform:scale(1.55); opacity:0 } }
 @keyframes sw-pulse-rec{ 0%{ box-shadow:0 0 0 0 rgba(255,80,70,.55), 0 10px 34px rgba(60,120,255,.45) } 70%{ box-shadow:0 0 0 22px rgba(255,80,70,0), 0 10px 34px rgba(60,120,255,.45) } 100%{ box-shadow:0 0 0 0 rgba(255,80,70,0), 0 10px 34px rgba(60,120,255,.45) } }
 
-.sw-mode{ position:fixed; inset:0; z-index:80; pointer-events:auto; background:#05070d; overflow:hidden;
+.sw-mode{ position:fixed; inset:0; z-index:80; pointer-events:none; background:transparent; overflow:hidden;
   font:inherit; color:#f2f5fb; animation:sw-in .22s ease both; }
 @keyframes sw-in{ from{ opacity:0 } to{ opacity:1 } }
 .sw-stage{ position:absolute; inset:0; width:100%; height:100%; object-fit:contain; background:#05070d; }
-.sw-top{ position:absolute; left:50%; top:12px; transform:translateX(-50%); display:flex; align-items:center; gap:10px;
+.sw-top{ position:absolute; pointer-events:auto; left:50%; top:12px; transform:translateX(-50%); display:flex; align-items:center; gap:10px;
   padding:8px 12px 8px 10px; border-radius:26px; z-index:5; max-width:calc(100vw - 24px);
   background:rgba(10,14,24,.72); backdrop-filter:blur(22px) saturate(1.4); -webkit-backdrop-filter:blur(22px);
   border:1px solid rgba(255,255,255,.12); box-shadow:0 14px 40px rgba(0,0,0,.45); }
@@ -63,7 +63,7 @@ window.__ModuleLoader__.load({
   color:#f2f5fb; font:inherit; font-size:12px; cursor:pointer; white-space:nowrap; }
 .sw-exit:hover{ background:rgba(255,255,255,.14); }
 
-.sw-chat{ position:absolute; right:16px; top:64px; bottom:96px; width:372px; max-width:calc(100vw - 32px); z-index:4;
+.sw-chat{ position:absolute; pointer-events:auto; right:16px; top:64px; bottom:96px; width:372px; max-width:calc(100vw - 32px); z-index:4;
   display:flex; flex-direction:column; border-radius:20px; overflow:hidden;
   background:rgba(10,14,24,.66); backdrop-filter:blur(26px) saturate(1.4); -webkit-backdrop-filter:blur(26px);
   border:1px solid rgba(255,255,255,.1); box-shadow:0 24px 70px rgba(0,0,0,.5); }
@@ -100,7 +100,7 @@ window.__ModuleLoader__.load({
 .sw-typing i:nth-child(2){ animation-delay:.15s } .sw-typing i:nth-child(3){ animation-delay:.3s }
 @keyframes sw-typing{ 0%,60%,100%{ opacity:.25; transform:translateY(0) } 30%{ opacity:1; transform:translateY(-2px) } }
 
-.sw-pill{ position:absolute; left:50%; bottom:24px; transform:translateX(-50%); display:flex; align-items:center; gap:6px;
+.sw-pill{ position:absolute; pointer-events:auto; left:50%; bottom:24px; transform:translateX(-50%); display:flex; align-items:center; gap:6px;
   width:min(620px, calc(100vw - 40px)); padding:7px; border-radius:34px; z-index:6;
   background:rgba(16,20,30,.78); backdrop-filter:blur(26px) saturate(1.5); -webkit-backdrop-filter:blur(26px);
   border:1px solid rgba(255,255,255,.14); box-shadow:0 20px 60px rgba(0,0,0,.55); }
@@ -121,7 +121,7 @@ window.__ModuleLoader__.load({
 .sw-listen i{ width:5px; height:5px; border-radius:50%; background:#ff6a5f; animation:sw-blink 1s ease-in-out infinite; }
 @keyframes sw-blink{ 0%,100%{ opacity:.25 } 50%{ opacity:1 } }
 
-.sw-confirm{ position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); width:min(420px, calc(100vw - 40px));
+.sw-confirm{ position:absolute; pointer-events:auto; left:50%; top:50%; transform:translate(-50%,-50%); width:min(420px, calc(100vw - 40px));
   background:rgba(24,22,14,.9); border:1px solid rgba(224,138,0,.55); border-radius:16px; padding:14px 16px; z-index:7;
   display:flex; flex-direction:column; gap:10px; box-shadow:0 24px 70px rgba(0,0,0,.6); animation:sw-pop .18s ease both; }
 .sw-confirm .t{ font-size:13.5px; color:#ffc266; line-height:1.45; }
@@ -201,6 +201,7 @@ window.__ModuleLoader__.load({
       const [recSecs, setRecSecs] = useState(0);
       const [level, setLevel] = useState(0);
       const [voiceOff, setVoiceOff] = useState(false);
+      const [stage, setStage] = useState(false);
       const [pos, setPos] = useState(function () {
         try { var v = localStorage.getItem('swoop-orb-x'); if (v != null) return Number(v); } catch (e) {}
         return Math.round((typeof window !== 'undefined' ? window.innerWidth : 1200) / 2 - 29);
@@ -323,7 +324,7 @@ window.__ModuleLoader__.load({
         const wav = encodeWav(r.chunks, r.rate);
         const j = await post('voice', { wav: bytesToBase64(wav), language: 'auto' });
         if (j && j.ok && j.text) { sendTextRef.current(j.text); }
-        else if (j && j.ok) addMsg('sys', '没听清，再说一次');
+        else if (j && j.ok) { addMsg('sys', '没听清，点一下麦克风继续说'); setVoiceOff(true); }
         else { addMsg('err', (j && j.error) || '语音识别失败'); setVoiceOff(true); }
       }, []);
       finalizeRec.current = stopRec;
@@ -468,16 +469,17 @@ window.__ModuleLoader__.load({
 
       return h('div', { className: 'sw-mode' },
         h('style', null, CSS),
-        h('img', {
+        stage ? h('img', {
           className: 'sw-stage', alt: '', src: API + 'frame?t=' + tick,
           onError: function (e) { e.currentTarget.style.opacity = 0.25; },
           onLoad: function (e) { e.currentTarget.style.opacity = 1; },
-        }),
+        }) : null,
         h('div', { className: 'sw-top' },
           h('span', { className: 'sw-orb-sm' + (recording ? ' live' : ''), style: recording ? { transform: 'scale(' + (1 + level * 0.35) + ')' } : undefined }),
           h('span', { className: 'sw-name' }, 'Swoop Mode'),
           h('span', { className: 'sw-chip' }, h('span', { className: 'sw-dot', style: { background: stInfo.color } }), stInfo.label),
           (snap && snap.model) ? h('span', { className: 'sw-tag' }, snap.model) : null,
+          h('button', { type: 'button', className: 'sw-exit', onClick: function () { setStage(function (v) { return !v; }); }, title: '实时屏幕画面（可选）' }, stage ? '收起画面' : '画面'),
           h('button', { type: 'button', className: 'sw-exit', onClick: function () { setMode(false); }, title: 'Esc 退出' }, '退出')
         ),
         chat,
