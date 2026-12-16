@@ -50,9 +50,10 @@ window.__ModuleLoader__.load({
   padding:8px 12px 8px 10px; border-radius:26px; z-index:5; max-width:calc(100vw - 24px);
   background:rgba(10,14,24,.72); backdrop-filter:blur(22px) saturate(1.4); -webkit-backdrop-filter:blur(22px);
   border:1px solid rgba(255,255,255,.12); box-shadow:0 14px 40px rgba(0,0,0,.45); }
-.sw-orb-sm{ width:26px; height:26px; border-radius:50%; flex:none;
+.sw-orb-sm{ width:26px; height:26px; border-radius:50%; flex:none; transition:transform .12s ease, box-shadow .12s ease;
   background: radial-gradient(circle at 34% 28%, #f2fbff 0%, #9fd8ff 22%, #4f9dff 55%, #2f63e8 82%, #1b3fb8 100%);
   box-shadow:0 0 14px rgba(79,157,255,.55); }
+.sw-orb-sm.live{ box-shadow:0 0 0 3px rgba(255,80,70,.25), 0 0 24px rgba(255,90,80,.65); }
 .sw-name{ font-size:13.5px; font-weight:650; letter-spacing:.02em; white-space:nowrap; }
 .sw-tag{ font-size:11px; color:rgba(242,245,251,.5); max-width:180px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .sw-chip{ display:inline-flex; align-items:center; gap:5px; padding:2px 8px; border-radius:20px; font-size:11px; white-space:nowrap;
@@ -62,7 +63,6 @@ window.__ModuleLoader__.load({
   color:#f2f5fb; font:inherit; font-size:12px; cursor:pointer; white-space:nowrap; }
 .sw-exit:hover{ background:rgba(255,255,255,.14); }
 
-/* conversation drawer on the right */
 .sw-chat{ position:absolute; right:16px; top:64px; bottom:96px; width:372px; max-width:calc(100vw - 32px); z-index:4;
   display:flex; flex-direction:column; border-radius:20px; overflow:hidden;
   background:rgba(10,14,24,.66); backdrop-filter:blur(26px) saturate(1.4); -webkit-backdrop-filter:blur(26px);
@@ -109,12 +109,17 @@ window.__ModuleLoader__.load({
 .sw-pill input::placeholder{ color:rgba(242,245,251,.42); }
 .sw-ic{ width:38px; height:38px; flex:none; border-radius:50%; border:1px solid rgba(255,255,255,.16); background:rgba(255,255,255,.06);
   color:#f2f5fb; display:flex; align-items:center; justify-content:center; cursor:pointer; padding:0; font:inherit; font-size:12px;
-  transition:background .15s ease, transform .1s ease; }
+  transition:background .15s ease, transform .1s ease; position:relative; }
 .sw-ic:hover{ background:rgba(255,255,255,.14); }
 .sw-ic:active{ transform:scale(.94); }
-.sw-ic.rec{ background:rgba(255,80,70,.2); border-color:rgba(255,80,70,.6); color:#ff8a80; animation:sw-rec .8s ease-in-out infinite; }
-@keyframes sw-rec{ 0%,100%{ transform:scale(1) } 50%{ transform:scale(1.07) } }
+.sw-ic.rec{ background:rgba(255,80,70,.2); border-color:rgba(255,80,70,.6); color:#ff8a80; }
+.sw-ic.live{ box-shadow:0 0 0 0 rgba(255,80,70,.5); }
+.sw-ring{ position:absolute; inset:-6px; border-radius:50%; border:2px solid rgba(255,90,80,.5); pointer-events:none;
+  animation:sw-ring 1.4s ease-out infinite; }
 .sw-ic.send{ border:none; color:#fff; background:linear-gradient(135deg,#4f9dff,#6a6bff); box-shadow:0 4px 16px rgba(79,157,255,.5); }
+.sw-listen{ font-size:12px; color:rgba(242,245,251,.55); white-space:nowrap; padding:0 3px 0 6px; display:flex; align-items:center; gap:5px; }
+.sw-listen i{ width:5px; height:5px; border-radius:50%; background:#ff6a5f; animation:sw-blink 1s ease-in-out infinite; }
+@keyframes sw-blink{ 0%,100%{ opacity:.25 } 50%{ opacity:1 } }
 
 .sw-confirm{ position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); width:min(420px, calc(100vw - 40px));
   background:rgba(24,22,14,.9); border:1px solid rgba(224,138,0,.55); border-radius:16px; padding:14px 16px; z-index:7;
@@ -128,7 +133,7 @@ window.__ModuleLoader__.load({
   padding:6px 14px; border-radius:14px; background:rgba(6,8,14,.72); backdrop-filter:blur(12px); font-size:14px; z-index:4;
   pointer-events:none; animation:sw-fade .2s ease both; }
 @keyframes sw-fade{ from{ opacity:0; transform:translateY(4px) } to{ opacity:1; transform:none } }
-@media (prefers-reduced-motion: reduce){ .sw-orb, .sw-core, .sw-empty .orb, .sw-ic.rec, .sw-msg { animation:none !important; } }
+@media (prefers-reduced-motion: reduce){ .sw-orb, .sw-core, .sw-empty .orb, .sw-ic, .sw-msg, .sw-ring { animation:none !important; } }
 `;
 
     const STATUS = {
@@ -189,13 +194,13 @@ window.__ModuleLoader__.load({
       const [say, setSay] = useState('');
       const [confirmReq, setConfirmReq] = useState(null);
       const [ask, setAsk] = useState(null);
-      const [error, setError] = useState('');
-      const [done, setDone] = useState('');
       const [input, setInput] = useState('');
       const [tick, setTick] = useState(0);
       const [conv, setConv] = useState([]);
       const [recording, setRecording] = useState(false);
       const [recSecs, setRecSecs] = useState(0);
+      const [level, setLevel] = useState(0);
+      const [voiceOff, setVoiceOff] = useState(false);
       const [pos, setPos] = useState(function () {
         try { var v = localStorage.getItem('swoop-orb-x'); if (v != null) return Number(v); } catch (e) {}
         return Math.round((typeof window !== 'undefined' ? window.innerWidth : 1200) / 2 - 29);
@@ -205,6 +210,7 @@ window.__ModuleLoader__.load({
       const recRef = useRef(null);
       const chatEnd = useRef(null);
       const modeRef = useRef(false);
+      const statusRef = useRef('idle');
       modeRef.current = mode;
       const seq = useRef(0);
 
@@ -226,8 +232,8 @@ window.__ModuleLoader__.load({
           if (ev.type === 'action' && ev.action) addMsg('act', actionLine(ev.action));
           if (ev.type === 'confirm-request') setConfirmReq({ text: ev.confirm });
           if (ev.type === 'ask') { setAsk(ev.question || ''); addMsg('bot', ev.question || ''); }
-          if (ev.type === 'done') { setDone(ev.summary || '完成'); setConfirmReq(null); addMsg('ok', '✓ ' + (ev.summary || '完成')); }
-          if (ev.type === 'error') { setError(ev.error || 'error'); addMsg('err', ev.error || 'error'); }
+          if (ev.type === 'done') { setConfirmReq(null); addMsg('ok', '✓ ' + (ev.summary || '完成')); }
+          if (ev.type === 'error') { addMsg('err', ev.error || 'error'); }
           if (ev.type === 'confirm') setConfirmReq(null);
           if (ev.type === 'stop') { setSay(''); setAsk(null); setConfirmReq(null); addMsg('sys', '已停止'); }
           if (ev.type === 'declined') addMsg('sys', '已取消该动作');
@@ -253,7 +259,7 @@ window.__ModuleLoader__.load({
         function onKey(e) {
           if (e.key !== 'Escape' || !modeRef.current) return;
           const now = Date.now();
-          const active = snap && snap.status !== 'idle';
+          const active = statusRef.current !== 'idle';
           if (active) {
             if (now - lastEsc.current < 1000) { post('stop'); lastEsc.current = 0; }
             else lastEsc.current = now;
@@ -263,7 +269,7 @@ window.__ModuleLoader__.load({
         }
         window.addEventListener('keydown', onKey, true);
         return function () { window.removeEventListener('keydown', onKey, true); };
-      }, [snap]);
+      }, []);
 
       useEffect(function () {
         if (chatEnd.current) chatEnd.current.scrollTop = chatEnd.current.scrollHeight;
@@ -297,15 +303,43 @@ window.__ModuleLoader__.load({
         try { localStorage.setItem('swoop-orb-x', String(Math.round(pos))); } catch (e) {}
       }, [pos]);
 
+      const status = snap ? snap.status : 'idle';
+      statusRef.current = status;
+      const stInfo = st(status);
+      const active = status !== 'idle';
+
+      // ── voice: continuous listening with silence detection (hands-free) ──
+
+      const finalizeRec = useRef(null);
+
+      const stopRec = useCallback(async function () {
+        const r = recRef.current; recRef.current = null;
+        setRecording(false); setLevel(0);
+        if (!r) return;
+        clearInterval(r.timer);
+        try { r.proc.disconnect(); r.src.disconnect(); r.stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
+        try { await r.ac.close(); } catch (e) {}
+        if (!r.chunks.length) return;
+        const wav = encodeWav(r.chunks, r.rate);
+        const j = await post('voice', { wav: bytesToBase64(wav), language: 'auto' });
+        if (j && j.ok && j.text) { sendTextRef.current(j.text); }
+        else if (j && j.ok) addMsg('sys', '没听清，再说一次');
+        else { addMsg('err', (j && j.error) || '语音识别失败'); setVoiceOff(true); }
+      }, []);
+      finalizeRec.current = stopRec;
+
       const sendText = useCallback(function (text0) {
         const text = String(text0 == null ? input : text0).trim();
         if (!text) return;
-        setInput(''); setConfirmReq(null); setAsk(null); setError(''); setDone('');
+        setInput(''); setConfirmReq(null); setAsk(null);
         addMsg('user', text);
         post('command', { text: text });
       }, [input]);
+      const sendTextRef = useRef(sendText);
+      sendTextRef.current = sendText;
 
       const startRec = useCallback(async function () {
+        if (recRef.current) return;
         try {
           const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
           const AC = window.AudioContext || window.webkitAudioContext;
@@ -313,32 +347,52 @@ window.__ModuleLoader__.load({
           const src = ac.createMediaStreamSource(stream);
           const proc = ac.createScriptProcessor(4096, 1, 1);
           const chunks = [];
-          proc.onaudioprocess = function (e) { chunks.push(new Float32Array(e.inputBuffer.getChannelData(0))); };
+          const rec = { stream: stream, ac: ac, src: src, proc: proc, chunks: chunks, rate: ac.sampleRate,
+            vad: { speaking: false, lastVoice: 0, startAt: Date.now(), lastLevel: 0 } };
+          proc.onaudioprocess = function (e) {
+            const buf = e.inputBuffer.getChannelData(0);
+            chunks.push(new Float32Array(buf));
+            var sum = 0;
+            for (var i = 0; i < buf.length; i += 2) sum += buf[i] * buf[i];
+            const rms = Math.sqrt(sum / (buf.length / 2));
+            const now = Date.now();
+            const v = rec.vad;
+            if (rms > 0.012) { v.speaking = true; v.lastVoice = now; }
+            if (now - v.lastLevel > 110) {
+              v.lastLevel = now;
+              setLevel(Math.min(1, rms * 9));
+            }
+            if (v.speaking && now - v.lastVoice > 1100) { finalizeRec.current && finalizeRec.current(); return; }
+            if (now - v.startAt > 45000) { finalizeRec.current && finalizeRec.current(); }
+          };
           src.connect(proc); proc.connect(ac.destination);
-          recRef.current = { stream: stream, ac: ac, src: src, proc: proc, chunks: chunks, rate: ac.sampleRate };
-          setRecording(true); setError('');
+          recRef.current = rec;
+          setRecording(true);
         } catch (err) {
           addMsg('err', '无法使用麦克风：' + (err && err.message ? err.message : err));
+          setVoiceOff(true);
         }
       }, []);
 
-      const stopRec = useCallback(async function () {
-        const r = recRef.current; recRef.current = null;
-        setRecording(false);
-        if (!r) return;
-        try { r.proc.disconnect(); r.src.disconnect(); r.stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
-        try { await r.ac.close(); } catch (e) {}
-        if (!r.chunks.length) return;
-        const wav = encodeWav(r.chunks, r.rate);
-        const j = await post('voice', { wav: bytesToBase64(wav), language: 'auto' });
-        if (j && j.ok && j.text) { sendText(j.text); }
-        else if (j && j.ok) addMsg('sys', '没听清，再说一次');
-        else addMsg('err', (j && j.error) || '语音识别失败');
-      }, [sendText]);
+      // auto-listen: when Swoop Mode opens, and again after each task settles
+      const autoRef = useRef(false);
+      useEffect(function () {
+        if (!mode) { autoRef.current = false; return undefined; }
+        if (voiceOff) return undefined;
+        if (!recRef.current && status === 'idle' && !autoRef.current) {
+          autoRef.current = true;
+          const t = setTimeout(function () { startRec(); }, 300);
+          return function () { clearTimeout(t); };
+        }
+        if (status !== 'idle') autoRef.current = false;
+        return undefined;
+      }, [mode, status, voiceOff, startRec]);
 
-      const status = snap ? snap.status : 'idle';
-      const stInfo = st(status);
-      const active = status !== 'idle';
+      const toggleMic = useCallback(function () {
+        if (recRef.current) { stopRec(); setVoiceOff(true); }
+        else { setVoiceOff(false); startRec(); }
+      }, [startRec, stopRec]);
+
       const orbClass = 'sw-orb' + (recording ? ' rec' : '') + (status === 'thinking' ? ' busy' : '') + (status === 'acting' ? ' busy ok' : '') + (status === 'confirming' ? ' busy warn' : '');
 
       const orb = h('button', {
@@ -349,7 +403,7 @@ window.__ModuleLoader__.load({
         },
         onClick: function () {
           if (dragRef.current && dragRef.current.moved) return;
-          setMode(true);
+          setVoiceOff(false); setMode(true);
         },
         style: { left: pos + 'px', top: '14px' },
       }, h('span', { className: 'sw-core' }));
@@ -368,8 +422,8 @@ window.__ModuleLoader__.load({
         h('div', { className: 'sw-chat-body', ref: chatEnd },
           conv.length === 0 ? h('div', { className: 'sw-empty' },
             h('div', { className: 'orb' }),
-            h('div', { className: 't1' }, '说句话，它就在你的电脑上动手'),
-            h('div', { className: 't2' }, '看得到屏幕 · 动得了鼠标键盘 · 危险动作先问你'),
+            h('div', { className: 't1' }, recording ? '我在听… 说完我直接做' : '直接说，它就在你的电脑上动手'),
+            h('div', { className: 't2' }, recording ? '不用按键 · 说完自动发送 · 做完自动再听' : '看得到屏幕 · 动得了鼠标键盘 · 危险动作先问你'),
             h('div', { className: 'ex' }, examples.map(function (ex) {
               return h('button', { key: ex, type: 'button', onClick: function () { sendText(ex); } }, ex);
             }))
@@ -384,14 +438,17 @@ window.__ModuleLoader__.load({
 
       const pill = h('div', { className: 'sw-pill' },
         h('button', {
-          type: 'button', className: 'sw-ic' + (recording ? ' rec' : ''), onClick: function () { if (recording) stopRec(); else startRec(); },
-          title: recording ? '停止并发送' : '点击说话',
-        }, recording ? (recSecs + 's') : h('svg', { width: 16, height: 16, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round' },
-          h('path', { d: 'M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z' }), h('path', { d: 'M19 11a7 7 0 0 1-14 0' }), h('path', { d: 'M12 18v3' })
-        )),
+          type: 'button', className: 'sw-ic' + (recording ? ' rec live' : ''), onClick: toggleMic,
+          title: recording ? '停止（会结束连续语音）' : '继续语音',
+        }, recording ? h('span', { style: { width: 11, height: 11, borderRadius: 3, background: '#ff6a5f', display: 'block' } })
+          : h('svg', { width: 16, height: 16, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round' },
+            h('path', { d: 'M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z' }), h('path', { d: 'M19 11a7 7 0 0 1-14 0' }), h('path', { d: 'M12 18v3' })
+          ),
+          recording ? h('span', { className: 'sw-ring', style: { transform: 'scale(' + (1 + level * 0.5) + ')', opacity: 0.25 + level * 0.75 } }) : null
+        ),
         h('input', {
           value: input,
-          placeholder: recording ? '正在听…' : '告诉 Swoop 要做什么…',
+          placeholder: recording ? '在听…' : '也可以打字…',
           onChange: function (e) { setInput(e.target.value); },
           onKeyDown: function (e) { if (e.key === 'Enter') { e.preventDefault(); sendText(); } },
         }),
@@ -417,7 +474,7 @@ window.__ModuleLoader__.load({
           onLoad: function (e) { e.currentTarget.style.opacity = 1; },
         }),
         h('div', { className: 'sw-top' },
-          h('span', { className: 'sw-orb-sm' }),
+          h('span', { className: 'sw-orb-sm' + (recording ? ' live' : ''), style: recording ? { transform: 'scale(' + (1 + level * 0.35) + ')' } : undefined }),
           h('span', { className: 'sw-name' }, 'Swoop Mode'),
           h('span', { className: 'sw-chip' }, h('span', { className: 'sw-dot', style: { background: stInfo.color } }), stInfo.label),
           (snap && snap.model) ? h('span', { className: 'sw-tag' }, snap.model) : null,
@@ -426,6 +483,7 @@ window.__ModuleLoader__.load({
         chat,
         confirmCard,
         (say && !active) ? h('div', { className: 'sw-caption' }, say) : null,
+        recording ? h('div', { className: 'sw-listen', style: { position: 'absolute', left: '50%', bottom: 74, transform: 'translateX(-50%)', zIndex: 6 } }, h('i'), '在听…') : null,
         pill
       );
     }

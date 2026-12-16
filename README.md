@@ -17,6 +17,8 @@ it watches your screen continuously, understands typed or spoken instructions, a
 
 <img src="docs/images/mode.png" width="560" alt="Swoop Mode" />
 
+<img src="docs/images/listen.png" width="320" alt="Swoop listening" />
+
 **Click the orb → Swoop Mode.** A transparent HUD lands on your desktop: one glowing orb, one input pill,
 one live caption. The screen behind it is your real desktop — Swoop works on it directly.
 
@@ -45,7 +47,7 @@ Swoop brings the same *living, real-time* feel to the harness you already use, a
 
 - 🎯 **One continuous loop** — capture → model → one JSON action → execute → capture. No chat round-trip per click, no waiting for a new agent turn.
 - 🖱️ **Full desktop control** — click, double-click, right-click, move, type (Unicode), key chords, scroll, wait.
-- 🎙️ **Voice or keyboard** — tap the mic, speak, tap again; the transcript is sent as the task. Typing works too.
+- 🎙️ **Voice-first, hands-free** — opening Swoop Mode starts listening automatically. Speak; when you stop talking (1.1 s of silence) the clip is transcribed by DSH speech-to-text and sent as the task. When the task settles it starts listening again. Typing still works.
 - 👁️ **See everything, live** — the panel streams a live preview of your screen; the model gets a fresh frame on every step with exact screen↔screenshot scaling.
 - 🪟 **Swoop Mode** — a transparent HUD (top bar + input pill + captions) laid over your real desktop; the orb can be dragged anywhere along the top edge and remembers its place.
 - 🛡️ **Human-in-the-loop by default** — the model marks anything irreversible with `confirm`; Swoop freezes and asks you with a clear one-line description.
