@@ -253,7 +253,7 @@ window.__ModuleLoader__.load({
           try { ev = JSON.parse(e.data); } catch (err) { return; }
           if (ev.snapshot) setSnap(ev.snapshot);
           if (ev.type === 'state') setSnap(function (s) { return s ? Object.assign({}, s, { status: ev.state, task: ev.task || s.task }) : s; });
-          if (ev.type === 'assistant' && ev.say) { setSay(ev.say); addMsg('bot', ev.say); if (speakRef.current) speakRef.current(ev.say); }
+          if (ev.type === 'assistant' && ev.say) { setSay(ev.say); addMsg('bot', ev.say); }
           if (ev.type === 'action' && ev.action) addMsg('act', actionLine(ev.action));
           if (ev.type === 'confirm-request') setConfirmReq({ text: ev.confirm });
           if (ev.type === 'ask') { setAsk(ev.question || ''); addMsg('bot', ev.question || ''); if (speakRef.current) speakRef.current(ev.question || ''); }
@@ -345,16 +345,20 @@ window.__ModuleLoader__.load({
       }, []);
       discardRef.current = discardRec;
 
-      const lastSpokenRef = useRef('');
+      const speakSeq = useRef(0);
+      const playingRef = useRef(null);
       const speak = useCallback(async function (text) {
         const t = String(text || '').trim();
-        if (!t || t === lastSpokenRef.current) return;
-        lastSpokenRef.current = t;
+        if (!t) return;
+        const my = ++speakSeq.current;
         try {
+          // one voice at a time: cancel anything already playing or about to play
+          if (playingRef.current) { try { playingRef.current.stop(); } catch (e) {} playingRef.current = null; }
           echoRef.current.push({ n: String(t).replace(/\s+/g, '').replace(/[，。！？,.!?、；;：:]/g, ''), at: Date.now() });
           if (echoRef.current.length > 10) echoRef.current.shift();
           discardRec();
           const j = await post('speak', { text: t });
+          if (my !== speakSeq.current) return;
           if (!j || !j.ok || !j.pcm) return;
           const bin = atob(j.pcm);
           const n = Math.floor(bin.length / 2);
@@ -366,11 +370,14 @@ window.__ModuleLoader__.load({
           const f = buf.getChannelData(0);
           for (let i = 0; i < n; i++) f[i] = i16[i] / 32768;
           const src = ac.createBufferSource(); src.buffer = buf; src.connect(ac.destination);
+          playingRef.current = src;
           setSpeaking(true);
           await new Promise(function (res) { src.onended = res; src.start(); });
           ac.close().catch(function () {});
         } catch (e) {
-        } finally { setSpeaking(false); }
+        } finally {
+          if (my === speakSeq.current) { playingRef.current = null; setSpeaking(false); }
+        }
       }, [discardRec]);
       const speakRef = useRef(speak); speakRef.current = speak;
 

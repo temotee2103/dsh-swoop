@@ -48,6 +48,12 @@ Swoop brings the same *living, real-time* feel to the harness you already use, a
 
 The orb is the whole UI. Click it → the mic turns on and **stays on** (`在听…`). No top bar, no chat drawer, no text box — voice only. Speak, then the task runs; when it finishes Swoop **speaks the result aloud** and goes back to listening for the next request on its own. Silence, empty transcripts, an STT hiccup or a duplicate-trigger pause never turn the mic off — it just resumes by itself (errors retry after ~3 s, the runaway brake pauses 8 s then resumes). The mic only stops when you click the orb again or press Esc. Esc Esc stops a running task.
 
+### One task, one voice
+
+- **One task at a time.** A new instruction interrupts the running one (the old run is aborted, its pending work is discarded); nothing is queued behind it.
+- **One voice per task.** Only the final `done` summary is spoken; per-step narration is never spoken. Starting a new speech cancels any audio still playing, and stale TTS responses are dropped
+- **No screen narration.** The prompt tells the model not to read out what it sees; the single spoken sentence is "what task was completed".
+
 ## Features
 
 - 🎯 **One continuous loop** — capture → model → one JSON action → execute → capture. No chat round-trip per click, no waiting for a new agent turn.
