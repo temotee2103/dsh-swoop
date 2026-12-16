@@ -19,7 +19,8 @@
     "locale/*.json",
     "docs",
     "icon.svg",
-    "README.md"
+    "README.md",
+    "assets"
   ],
   "engines": {
     "dsh": ">=0.2.1-rc.2 <0.4.0-0"

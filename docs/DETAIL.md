@@ -46,7 +46,7 @@ screen continuously and drives the mouse and keyboard from a typed instruction.
 
 ## Limits (v0.1)
 
-- Text input only; voice input is planned.
+- Voice input uses DSH speech-to-text (tap mic, speak, tap again); a silent clip yields “没听清，再说一次”.
 - One task at a time, at most 50 steps.
 - Each step is one model call — the continuous stream is the screen *preview*; the
   model sees a fresh screenshot per step (not a model-native video stream).
