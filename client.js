@@ -42,7 +42,7 @@ window.__ModuleLoader__.load({
 @keyframes sw-ring{ 0%{ transform:scale(.95); opacity:.9 } 100%{ transform:scale(1.55); opacity:0 } }
 @keyframes sw-pulse-rec{ 0%{ box-shadow:0 0 0 0 rgba(255,80,70,.55), 0 10px 34px rgba(60,120,255,.45) } 70%{ box-shadow:0 0 0 22px rgba(255,80,70,0), 0 10px 34px rgba(60,120,255,.45) } 100%{ box-shadow:0 0 0 0 rgba(255,80,70,0), 0 10px 34px rgba(60,120,255,.45) } }
 
-.sw-mode{ position:fixed; inset:0; z-index:80; pointer-events:none; background:transparent; overflow:hidden;
+.sw-mode{ position:fixed; inset:0; z-index:80; pointer-events:auto; background:rgba(6,10,18,.6); backdrop-filter:blur(24px) saturate(1.15); -webkit-backdrop-filter:blur(24px) saturate(1.15); overflow:hidden;
   font:inherit; color:#f2f5fb; animation:sw-in .22s ease both; }
 @keyframes sw-in{ from{ opacity:0 } to{ opacity:1 } }
 .sw-stage{ position:absolute; inset:0; width:100%; height:100%; object-fit:contain; background:#05070d; }
@@ -133,6 +133,16 @@ window.__ModuleLoader__.load({
   padding:6px 14px; border-radius:14px; background:rgba(6,8,14,.72); backdrop-filter:blur(12px); font-size:14px; z-index:4;
   pointer-events:none; animation:sw-fade .2s ease both; }
 @keyframes sw-fade{ from{ opacity:0; transform:translateY(4px) } to{ opacity:1; transform:none } }
+
+.sw-center{ position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:18px; pointer-events:none; z-index:2; }
+.sw-big{ width:150px; height:150px; border-radius:50%; position:relative; transition:transform .12s ease;
+  background: radial-gradient(circle at 34% 28%, #f2fbff 0%, #9fd8ff 22%, #4f9dff 55%, #2f63e8 82%, #1b3fb8 100%);
+  box-shadow:0 0 80px rgba(79,157,255,.55), inset 0 -14px 30px rgba(10,30,90,.4); }
+.sw-big.live{ box-shadow:0 0 90px rgba(255,90,80,.55), inset 0 -14px 30px rgba(90,10,20,.4); }
+.sw-big-glow{ position:absolute; inset:-30px; border-radius:50%; border:2px solid rgba(120,180,255,.35); animation:sw-ring 2.6s ease-out infinite; }
+.sw-status{ font-size:15px; color:rgba(242,245,251,.88); text-shadow:0 2px 12px rgba(0,0,0,.6); }
+.sw-last{ max-width:620px; text-align:center; font-size:15.5px; color:#fff; padding:6px 14px; border-radius:14px; background:rgba(6,8,14,.66); backdrop-filter:blur(12px); }
+.sw-hintline{ font-size:12.5px; color:rgba(242,245,251,.55); text-shadow:0 2px 10px rgba(0,0,0,.6); }
 @media (prefers-reduced-motion: reduce){ .sw-orb, .sw-core, .sw-empty .orb, .sw-ic, .sw-msg, .sw-ring { animation:none !important; } }
 `;
 
@@ -202,6 +212,8 @@ window.__ModuleLoader__.load({
       const [level, setLevel] = useState(0);
       const [voiceOff, setVoiceOff] = useState(false);
       const [stage, setStage] = useState(false);
+      const [speaking, setSpeaking] = useState(false);
+      const [transcriptOpen, setTranscriptOpen] = useState(false);
       const [pos, setPos] = useState(function () {
         try { var v = localStorage.getItem('swoop-orb-x'); if (v != null) return Number(v); } catch (e) {}
         return Math.round((typeof window !== 'undefined' ? window.innerWidth : 1200) / 2 - 29);
@@ -229,11 +241,11 @@ window.__ModuleLoader__.load({
           try { ev = JSON.parse(e.data); } catch (err) { return; }
           if (ev.snapshot) setSnap(ev.snapshot);
           if (ev.type === 'state') setSnap(function (s) { return s ? Object.assign({}, s, { status: ev.state, task: ev.task || s.task }) : s; });
-          if (ev.type === 'assistant' && ev.say) { setSay(ev.say); addMsg('bot', ev.say); }
+          if (ev.type === 'assistant' && ev.say) { setSay(ev.say); addMsg('bot', ev.say); if (speakRef.current) speakRef.current(ev.say); }
           if (ev.type === 'action' && ev.action) addMsg('act', actionLine(ev.action));
           if (ev.type === 'confirm-request') setConfirmReq({ text: ev.confirm });
-          if (ev.type === 'ask') { setAsk(ev.question || ''); addMsg('bot', ev.question || ''); }
-          if (ev.type === 'done') { setConfirmReq(null); addMsg('ok', '✓ ' + (ev.summary || '完成')); }
+          if (ev.type === 'ask') { setAsk(ev.question || ''); addMsg('bot', ev.question || ''); if (speakRef.current) speakRef.current(ev.question || ''); }
+          if (ev.type === 'done') { setConfirmReq(null); addMsg('ok', '✓ ' + (ev.summary || '完成')); if (ev.summary && speakRef.current) speakRef.current(ev.summary); }
           if (ev.type === 'error') { addMsg('err', ev.error || 'error'); }
           if (ev.type === 'confirm') setConfirmReq(null);
           if (ev.type === 'stop') { setSay(''); setAsk(null); setConfirmReq(null); addMsg('sys', '已停止'); }
@@ -311,6 +323,42 @@ window.__ModuleLoader__.load({
 
       // ── voice: continuous listening with silence detection (hands-free) ──
 
+      const discardRec = useCallback(function () {
+        const r = recRef.current; recRef.current = null;
+        setRecording(false); setLevel(0);
+        if (!r) return;
+        clearInterval(r.timer);
+        try { r.proc.disconnect(); r.src.disconnect(); r.stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
+        try { r.ac.close(); } catch (e) {}
+      }, []);
+
+      const lastSpokenRef = useRef('');
+      const speak = useCallback(async function (text) {
+        const t = String(text || '').trim();
+        if (!t || t === lastSpokenRef.current) return;
+        lastSpokenRef.current = t;
+        try {
+          discardRec();
+          const j = await post('speak', { text: t });
+          if (!j || !j.ok || !j.pcm) return;
+          const bin = atob(j.pcm);
+          const n = Math.floor(bin.length / 2);
+          const i16 = new Int16Array(n);
+          for (let i = 0; i < n; i++) i16[i] = ((bin.charCodeAt(i * 2) | (bin.charCodeAt(i * 2 + 1) << 8)) << 16) >> 16;
+          const AC = window.AudioContext || window.webkitAudioContext;
+          const ac = new AC();
+          const buf = ac.createBuffer(1, n, j.sampleRate || 24000);
+          const f = buf.getChannelData(0);
+          for (let i = 0; i < n; i++) f[i] = i16[i] / 32768;
+          const src = ac.createBufferSource(); src.buffer = buf; src.connect(ac.destination);
+          setSpeaking(true);
+          await new Promise(function (res) { src.onended = res; src.start(); });
+          ac.close().catch(function () {});
+        } catch (e) {
+        } finally { setSpeaking(false); }
+      }, [discardRec]);
+      const speakRef = useRef(speak); speakRef.current = speak;
+
       const finalizeRec = useRef(null);
 
       const stopRec = useCallback(async function () {
@@ -380,6 +428,7 @@ window.__ModuleLoader__.load({
       useEffect(function () {
         if (!mode) { autoRef.current = false; return undefined; }
         if (voiceOff) return undefined;
+        if (speaking) { autoRef.current = false; return undefined; }
         if (!recRef.current && status === 'idle' && !autoRef.current) {
           autoRef.current = true;
           const t = setTimeout(function () { startRec(); }, 300);
@@ -387,7 +436,7 @@ window.__ModuleLoader__.load({
         }
         if (status !== 'idle') autoRef.current = false;
         return undefined;
-      }, [mode, status, voiceOff, startRec]);
+      }, [mode, status, voiceOff, speaking, startRec]);
 
       const toggleMic = useCallback(function () {
         if (recRef.current) { stopRec(); setVoiceOff(true); }
@@ -480,9 +529,15 @@ window.__ModuleLoader__.load({
           h('span', { className: 'sw-chip' }, h('span', { className: 'sw-dot', style: { background: stInfo.color } }), stInfo.label),
           (snap && snap.model) ? h('span', { className: 'sw-tag' }, snap.model) : null,
           h('button', { type: 'button', className: 'sw-exit', onClick: function () { setStage(function (v) { return !v; }); }, title: '实时屏幕画面（可选）' }, stage ? '收起画面' : '画面'),
+          h('button', { type: 'button', className: 'sw-exit', onClick: function () { setTranscriptOpen(function (v) { return !v; }); }, title: '文字记录' }, transcriptOpen ? '收起记录' : '记录'),
           h('button', { type: 'button', className: 'sw-exit', onClick: function () { setMode(false); }, title: 'Esc 退出' }, '退出')
         ),
-        chat,
+        transcriptOpen ? chat : h('div', { className: 'sw-center' },
+          h('div', { className: 'sw-big' + (recording ? ' live' : ''), style: recording ? { transform: 'scale(' + (1 + level * 0.22) + ')' } : undefined }, h('span', { className: 'sw-big-glow' })),
+          h('div', { className: 'sw-status' }, speaking ? 'Swoop 正在说…' : recording ? '在听…' : (active ? stInfo.label : '说句话就行')),
+          (say && !active) ? h('div', { className: 'sw-last' }, '“' + say + '”') : null,
+          (!conv.length && !recording && !active) ? h('div', { className: 'sw-hintline' }, '点浮球进来说话 — 说完自动做，做完自动再听') : null
+        ),
         confirmCard,
         (say && !active) ? h('div', { className: 'sw-caption' }, say) : null,
         recording ? h('div', { className: 'sw-listen', style: { position: 'absolute', left: '50%', bottom: 74, transform: 'translateX(-50%)', zIndex: 6 } }, h('i'), '在听…') : null,

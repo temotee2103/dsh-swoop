@@ -48,9 +48,9 @@ Swoop brings the same *living, real-time* feel to the harness you already use, a
 
 - 🎯 **One continuous loop** — capture → model → one JSON action → execute → capture. No chat round-trip per click, no waiting for a new agent turn.
 - 🖱️ **Full desktop control** — click, double-click, right-click, move, type (Unicode), key chords, scroll, wait.
-- 🎙️ **Voice-first, hands-free** — opening Swoop Mode starts listening automatically. Speak; when you stop talking (1.1 s of silence) the clip is transcribed by DSH speech-to-text and sent as the task. When the task settles it starts listening again. Typing still works.
+- 🎙️ **Siri-style voice-first, hands-free** — opening Swoop Mode starts listening automatically; it speaks its reply back aloud (DSH text-to-speech) and resumes listening the moment it finishes talking. Stop speaking for 1.1 s and the clip is sent as the task. Typing still works.
 - 👁️ **See everything, live** — the panel streams a live preview of your screen; the model gets a fresh frame on every step with exact screen↔screenshot scaling.
-- 🪟 **Swoop Mode** — a transparent HUD over your real desktop: top bar + conversation drawer + voice pill; optional live screen preview (**画面**). The orb can be dragged anywhere along the top edge and remembers its place.
+- 🪟 **Swoop Mode** — a Siri-like full-screen voice mode: blurred backdrop, one big glowing orb in the centre with live level rings, one caption line; optional live screen preview (**画面**) and transcript (**记录**), both hidden by default. The orb can be dragged anywhere along the top edge and remembers its place.
 - 🛡️ **Human-in-the-loop by default** — the model marks anything irreversible with `confirm`; Swoop freezes and asks you with a clear one-line description.
 - ⏹️ **Instant escape** — the 停 button or double-tap `Esc` aborts mid-action.
 - 🧠 **Bring your own model** — uses DSH's default model selection (`agentDefaultModel`), switches immediately when you switch models in DSH.

@@ -117,6 +117,34 @@ export function registerRoutes(ctx, engine, helpers) {
     }
   });
 
+  add('exact', `${PREFIX}/speak`, async (req, res) => {
+    if (req.method !== 'POST') return json(res, 405, { error: 'method' });
+    const raw = await readBody(req);
+    let body = {};
+    try { body = JSON.parse(raw); } catch {}
+    const text = typeof body.text === 'string' ? body.text.trim() : '';
+    if (!text) return json(res, 400, { error: 'text required' });
+    const tts = ctx.get('textToSpeech');
+    if (!tts || typeof tts.resolve !== 'function') return json(res, 503, { error: 'textToSpeech 服务不可用' });
+    try {
+      const spec = tts.resolve({ text });
+      const chunks = [];
+      let total = 0;
+      for await (const chunk of tts.synthesize(spec, AbortSignal.timeout(60000))) {
+        chunks.push(Buffer.from(chunk));
+        total += chunk.length;
+        if (total > 6 * 1024 * 1024) break;
+      }
+      const pcm = Buffer.concat(chunks);
+      if (!pcm.length) return json(res, 500, { error: 'empty audio' });
+      const info = spec.provider && spec.provider.info ? spec.provider.info : null;
+      const sampleRate = (info && info.audio && info.audio.sampleRate) || 24000;
+      json(res, 200, { ok: true, sampleRate: sampleRate, encoding: 'pcm-s16le', pcm: pcm.toString('base64') });
+    } catch (err) {
+      json(res, 500, { ok: false, error: String(err?.message || err) });
+    }
+  });
+
   add('exact', `${PREFIX}/events`, (req, res) => {
     if (req.method !== 'GET') return json(res, 405, { error: 'method' });
     res.writeHead(200, {
