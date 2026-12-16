@@ -10,6 +10,8 @@ A real-time computer-use agent that lives inside [DeepSeek Harness](https://gith
 it watches your screen, listens to you, and drives the mouse and keyboard for you.
 **Windows · macOS · Linux.** Any vision-capable DSH model. No extra API keys.
 
+<h3>🇲🇾 Made in Malaysia · proudly built by a Malaysian</h3>
+
 [![GitHub stars](https://img.shields.io/github/stars/temotee2103/dsh-swoop?style=flat-square&color=5ba8ff)](https://github.com/temotee2103/dsh-swoop/stargazers)
 [![License](https://img.shields.io/github/license/temotee2103/dsh-swoop?style=flat-square)](LICENSE)
 [![Platforms](https://img.shields.io/badge/platform-Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-3ddc84?style=flat-square)](#platform-backends)
@@ -206,6 +208,10 @@ git clone https://github.com/temotee2103/dsh-swoop
 ## dsh-market
 
 Submitted to the dsh-market catalog: [awesome-dsh-plugin PR #23802](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/23802) (pending review).
+
+## Author
+
+Made with pride in **Malaysia 🇲🇾** by [temotee2103](https://github.com/temotee2103).
 
 ## License
 
