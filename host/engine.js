@@ -27,6 +27,12 @@ const DEFAULTS = {
   screenshotQuality: 60, gridOverlay: true, noChangeStopSteps: 4, sameActionStopCount: 3,
 };
 const EFFORTS = ['low', 'medium', 'high'];
+// Windows-only quick tasks: run a known shortcut straight through the bridge, no model call.
+const MACROS = [
+  { re: /打开.*日历|open.*calendar|calendar/i, keys: 'win+n', summary: '已打开日历' },
+  { re: /打开.*(设置|设定)|open.*settings/i, keys: 'win+i', summary: '已打开设置' },
+  { re: /任务管理器|task manager/i, keys: 'ctrl+shift+esc', summary: '已打开任务管理器' },
+];
 
 function numIn(v, def, min, max) {
   return typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max ? v : def;
@@ -189,6 +195,7 @@ export function createEngine({ ctx, bridge, log, settings }) {
   let lastModelText = '';
   let info = null;           // bridge capabilities + model info
   let lastAccepted = ''; let lastAcceptedAt = 0;
+  let effortUnsupported = false; // set once prepareCall rejects reasoningEffort; stays off for this engine
 
   function emit(type, payload = {}) {
     const ev = { type, at: Date.now(), ...payload };
@@ -331,8 +338,8 @@ export function createEngine({ ctx, bridge, log, settings }) {
       case 'key': {
         const keys = action.keys || action.key || action.combo;
         if (!keys) throw new Error('key needs keys');
-        await bridge.request('key', { keys });
-        return { ok: true };
+        const r = await bridge.request('key', { keys });
+        return r && r.ok === false ? { ok: false, error: r.error || 'key failed' } : { ok: true };
       }
       case 'scroll': {
         const x = action.x != null ? mapPoint(action.x, 0, shot).x : undefined;
@@ -356,13 +363,26 @@ export function createEngine({ ctx, bridge, log, settings }) {
     if (!attachments) throw new Error('attachments service unavailable');
     const imageRef = await attachments.saveImage({ data: shot.data, mediaType: 'image/jpeg', name: 'swoop-screen.jpg' });
     const params = { provider: sel.provider, model: sel.model, maxTokens };
-    if (sel.reasoningEffort) params.reasoningEffort = sel.reasoningEffort;
-    const prepared = await llm.prepareCall(params, signal);
+    if (sel.reasoningEffort && !effortUnsupported) params.reasoningEffort = sel.reasoningEffort;
+    let prepared;
+    try {
+      prepared = await llm.prepareCall(params, signal);
+    } catch (err) {
+      const msg = String(err?.message || err);
+      if (params.reasoningEffort === undefined || !/reasoning|effort/i.test(msg)) throw err;
+      effortUnsupported = true;
+      try {
+        prepared = await llm.prepareCall({ provider: sel.provider, model: sel.model, maxTokens }, signal);
+      } catch {
+        throw err; // retry failed: surface the original reasoning/effort error
+      }
+    }
+    const userText = 'Current screen: ' + JSON.stringify({ image: { width: shot.width, height: shot.height }, screen: { width: shot.screenWidth, height: shot.screenHeight } });
     const messages = [
       {
         role: 'user',
         content: [
-          { type: 'text', text: 'Current screen: ' + JSON.stringify({ image: { width: shot.width, height: shot.height }, screen: { width: shot.screenWidth, height: shot.screenHeight } }) },
+          { type: 'text', text: userText },
           { type: 'image', attachment: imageRef },
         ],
       },
@@ -375,7 +395,7 @@ export function createEngine({ ctx, bridge, log, settings }) {
       if (chunk.type === 'text-delta') text += chunk.text;
       else if (chunk.type === 'finish') finish = chunk.reason;
     }
-    return { text, finish };
+    return { text, finish, userText };
   }
 
   function waitConfirm(desc) {
@@ -407,27 +427,68 @@ export function createEngine({ ctx, bridge, log, settings }) {
     summary = null;
     say = '';
     lastAction = null;
+    let est = 0;         // estimated tokens spent by this task
+    let modelCalls = 0;  // model calls made by this task
+    let keepError = false; // pre-model failures keep status 'error' as before
     const st = { steps: 0, elapsedMs: 0, modelMs: 0, actionCount: 0 };
-    const statsNow = () => ({ ...st, steps, elapsedMs: Math.max(0, Date.now() - tTaskStart) });
+    const statsNow = () => ({ ...st, steps, elapsedMs: Math.max(0, Date.now() - tTaskStart), tokensEst: est });
     const fail = (msg) => {
       lastError = msg;
       status = 'error';
       lastStats = statsNow();
       emit('error', { error: lastError, stats: lastStats });
     };
-    const sel0 = modelSelection();
-    if (!sel0) { fail('未找到默认模型（agentDefaultModel 为空）'); return; }
-    const mi = await detectModelInfo(sel0);
-    if (!mi.ok) {
-      fail(mi.error || `当前默认模型 ${sel0.provider}/${sel0.model} 不支持图片输入（modalities: ${(mi.modalities || []).join(',') || '未知'}），请到模型设置里换一个支持视觉的模型。`);
-      return;
-    }
     abortCtrl = new AbortController();
     const signal = abortCtrl.signal;
-    status = 'thinking';
-    emit('state', { state: status, task });
 
     try {
+      const macro = typeof task === 'string' ? MACROS.find((m) => m.re.test(task)) : null;
+      if (macro) {
+        let platform = info?.platform || bridge?.ready?.platform;
+        if (!platform && bridge && typeof bridge.start === 'function') {
+          try {
+            const ready = await bridge.start();
+            if (ready) { info = { ...(info || {}), ...ready }; platform = ready.platform; }
+          } catch {}
+        }
+        if (typeof platform === 'string' && platform.toLowerCase().startsWith('win') && !signal.aborted) {
+          let res = null;
+          try {
+            status = 'acting';
+            emit('state', { state: status, task });
+            res = await execute({ action: 'key', keys: macro.keys }, null, signal);
+          } catch { res = null; }
+          if (res && res.ok !== false && !signal.aborted) {
+            steps = 1; st.steps = 1; st.actionCount = 1;
+            say = macro.summary;
+            summary = macro.summary;
+            lastAction = { action: 'key', keys: macro.keys, result: res };
+            emit('assistant', { say, step: 1 });
+            emit('action', { action: lastAction, say, step: 1 });
+            if (cfg(settings).memoryEnabled !== false) {
+              recentDone.push({ task: task || '', summary, at: Date.now() });
+              if (recentDone.length > 5) recentDone.splice(0, recentDone.length - 5);
+            }
+            lastStats = statsNow();
+            emit('done', { summary, stats: lastStats });
+            return;
+          }
+        }
+      }
+      if (signal.aborted) return;
+
+      const sel0 = modelSelection();
+      if (!sel0) { fail('未找到默认模型（agentDefaultModel 为空）'); keepError = true; return; }
+      const mi = await detectModelInfo(sel0);
+      if (!mi.ok) {
+        fail(mi.error || `当前默认模型 ${sel0.provider}/${sel0.model} 不支持图片输入（modalities: ${(mi.modalities || []).join(',') || '未知'}），请到模型设置里换一个支持视觉的模型。`);
+        keepError = true;
+        return;
+      }
+      if (signal.aborted) return;
+      status = 'thinking';
+      emit('state', { state: status, task });
+
       let prevHash = ''; let unchanged = 0; let lastActKey = ''; let sameAct = 0;
       let lastSettleUnchanged = false;
       let maxSteps = DEFAULTS.maxSteps;
@@ -435,6 +496,10 @@ export function createEngine({ ctx, bridge, log, settings }) {
         const c = cfg(settings); // re-read every step so settings changes apply live
         maxSteps = intIn(c.maxSteps, DEFAULTS.maxSteps, 1, 10000);
         if (steps >= maxSteps) break;
+        const maxCalls = intIn(c.maxModelCalls, 0, 0, 1000000);
+        if (maxCalls > 0 && modelCalls >= maxCalls) { fail('达到模型调用次数预算 (' + maxCalls + ')'); break; }
+        const maxTaskTokens = intIn(c.maxTokensPerTask, 0, 0, 1000000000);
+        if (maxTaskTokens > 0 && est > maxTaskTokens) { fail('达到 token 预算上限（估算）'); break; }
         const timeoutMs = numIn(c.taskTimeoutSec, DEFAULTS.taskTimeoutSec, 0.001, 86400) * 1000;
         if (Date.now() - tTaskStart > timeoutMs) { fail('任务超时（' + Math.round((Date.now() - tTaskStart) / 1000) + 's），已停止'); break; }
         // Sensitive-window guard: never ask the model about a blacklisted app; a failed probe is ignored.
@@ -493,6 +558,7 @@ export function createEngine({ ctx, bridge, log, settings }) {
         const confirmMode = c.confirmMode === 'all' || c.confirmMode === 'never' ? c.confirmMode : 'risky';
         let result;
         const tMod0 = Date.now();
+        modelCalls++;
         try {
           result = await callModel(sel, sys, shot, signal, maxTokens);
         } catch (err) {
@@ -502,6 +568,7 @@ export function createEngine({ ctx, bridge, log, settings }) {
         }
         const tMod = Date.now() - tMod0;
         st.modelMs += tMod;
+        est += Math.floor((sys.length + (result.userText || '').length) / 4) + 800;
         lastModelText = result.text;
         const parsed = extractJson(result.text);
         const actions = normalizeActions(parsed);
@@ -597,7 +664,9 @@ export function createEngine({ ctx, bridge, log, settings }) {
     } finally {
       abortCtrl = null;
       lastStats = statsNow();
-      if (pending.length) {
+      if (keepError) {
+        // no model / no vision: leave status 'error' as before
+      } else if (pending.length) {
         // a newer instruction replaced the running one: start exactly that one next
         task = pending.shift();
         steps = 0; lastError = null; summary = null; say = '';

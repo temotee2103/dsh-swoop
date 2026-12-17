@@ -30,6 +30,15 @@ it watches your screen, listens to you, and drives the mouse and keyboard for yo
 
 ---
 
+## What's new in v0.14 — task macros, budgets, history replay, real drag/paste proof
+
+- **Windows task macros** (no model call): “打开日历 / open calendar” → `Win+N`, “打开设置 / open settings” → `Win+I`, “任务管理器 / task manager” → `Ctrl+Shift+Esc`. Only on Windows; if the key op fails it falls back to the normal model flow; abort-safe; works without a model configured. `stats` show `modelMs:0`.
+- **Cost budget** (settings + engine): `maxTokensPerTask` (estimated: chars/4 + 800 per screenshot, `tokensEst` in stats) and `maxModelCalls`, both default `0` = off; the task stops with a clear error when exceeded. Both keys are in `DEFAULT_SETTINGS` and the settings sheet (Model group).
+- **reasoningEffort fallback**: if `prepareCall` rejects the effort parameter (error mentions reasoning/effort), the engine retries once without it and stops sending it for the rest of the session.
+- **History replay & clear** (settings sheet → History): every entry is clickable/keyboard-expandable showing the full task, result/error and the **action timeline** (last 40 actions, ✗ for failed ones; older entries show “No steps recorded”); **Clear history** wipes `localStorage['swoop-history']` and the list. Memory toggle added to General.
+- **Real desktop proof for drag & paste**: `scripts/e2e_input.py` opens its own temporary Tk window, clicks its entry through the bridge, pastes a Unicode token (中文 + 😀 + newline) — **exact match PASS**; drags on its own canvas — **press=1, moves=20, release=1, end 0.00 px from target PASS**; restores the clipboard text (488 chars), closes window, bridge exits 0. Hotkey registration was SKIP in that run because the live plugin bridge already holds Ctrl+Alt+Esc.
+- **Tests**: `node --test tests/` → **63 pass**; `node scripts/verify.mjs` → 9/9.
+
 ## What's new in v0.13 — interrupt while speaking, history & stats, real bridge E2E + CI
 
 <img src="docs/images/settings.jpg" width="520" alt="Settings · Swoop — the sheet scrolled to Interaction and the History block" />

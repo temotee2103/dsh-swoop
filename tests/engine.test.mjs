@@ -156,20 +156,23 @@ function harness(opts = {}) {
       if (name === 'llm') {
         return {
           resolveModelInfo: async () => ({ inputModalities: opts.modalities || ['text', 'image'], context: { contextWindow: 8192 } }),
-          prepareCall: async (params) => ({
-            config: { ...params },
-            stream: async function* (options) {
-              prepareCalls.push(params);
-              systems.push(options.system);
-              callTimes.push(Date.now());
-              const r = replies[Math.min(replyIndex++, replies.length - 1)];
-              const text = typeof r === 'function' ? await r(options, api) : r;
-              await delay(0);
-              options.signal?.throwIfAborted();
-              yield { type: 'text-delta', text };
-              yield { type: 'finish', reason: 'stop' };
-            },
-          }),
+          prepareCall: async (params) => {
+            if (opts.prepareCall) await opts.prepareCall(params, api);
+            return {
+              config: { ...params },
+              stream: async function* (options) {
+                prepareCalls.push(params);
+                systems.push(options.system);
+                callTimes.push(Date.now());
+                const r = replies[Math.min(replyIndex++, replies.length - 1)];
+                const text = typeof r === 'function' ? await r(options, api) : r;
+                await delay(0);
+                options.signal?.throwIfAborted();
+                yield { type: 'text-delta', text };
+                yield { type: 'finish', reason: 'stop' };
+              },
+            };
+          },
         };
       }
       return undefined;
@@ -201,6 +204,7 @@ function harness(opts = {}) {
   // Default to an empty settings object so the constants/defaults are deterministic even after host/settings.js lands.
   const engine = createEngine({ ctx, bridge, log: () => {}, settings: opts.settings || (() => ({})) });
   api.engine = engine;
+  if (opts.platform) engine.setInfo({ platform: opts.platform });
   engine.subscribe((ev) => events.push(ev));
   return {
     engine, api, events, requests, requestTimes, prepareCalls, systems, callTimes, captureParams, foregroundCalls,
@@ -802,7 +806,7 @@ test('smart: taskTimeoutSec from settings aborts a slow task', async () => {
   assert.ok(h.events.find((e) => e.type === 'error').error.includes('任务超时'));
 });
 
-test('smart: task stats (steps, elapsedMs, modelMs, actionCount) are saved on snapshot and emitted with done', async () => {
+test('smart: task stats (steps, elapsedMs, modelMs, actionCount, tokensEst) are saved on snapshot and emitted with done', async () => {
   const h = harness({
     replies: ['{"actions":[{"action":"click","x":123,"y":45},{"action":"type","text":"hello"},{"action":"done","summary":"ok"}]}'],
     frames: (n) => ['A', 'B', 'C'][n - 1] || 'C',
@@ -811,7 +815,7 @@ test('smart: task stats (steps, elapsedMs, modelMs, actionCount) are saved on sn
   await until(() => isDone(h));
   const snap = h.engine.snapshot();
   const doneEv = h.events.find((e) => e.type === 'done');
-  assert.deepEqual(Object.keys(snap.stats).sort(), ['actionCount', 'elapsedMs', 'modelMs', 'steps']);
+  assert.deepEqual(Object.keys(snap.stats).sort(), ['actionCount', 'elapsedMs', 'modelMs', 'steps', 'tokensEst']);
   assert.equal(snap.stats.steps, 1);
   assert.equal(snap.stats.actionCount, 2);
   assert.ok(snap.stats.elapsedMs >= 0);
@@ -820,4 +824,298 @@ test('smart: task stats (steps, elapsedMs, modelMs, actionCount) are saved on sn
   assert.equal(doneEv.stats.actionCount, 2);
   assert.ok(doneEv.stats.elapsedMs >= 0);
   assert.ok(doneEv.stats.modelMs >= 0);
+  assert.ok(doneEv.stats.tokensEst > 0);
+});
+
+// ----------------------------------------------------------- quick-task macros
+
+test('macros: Windows quick tasks run bridge keys directly, no model call, correct summaries', async () => {
+  const cases = [
+    ['打开日历', 'win+n', '已打开日历'],
+    ['帮我打开日历看看', 'win+n', '已打开日历'],
+    ['open the calendar', 'win+n', '已打开日历'],
+    ['calendar', 'win+n', '已打开日历'],
+    ['打开设置', 'win+i', '已打开设置'],
+    ['打开系统设定', 'win+i', '已打开设置'],
+    ['open settings', 'win+i', '已打开设置'],
+    ['打开任务管理器', 'ctrl+shift+esc', '已打开任务管理器'],
+    ['Task Manager', 'ctrl+shift+esc', '已打开任务管理器'],
+  ];
+  for (const [task, keys, summary] of cases) {
+    const h = harness({ platform: 'win32', replies: ['{"action":"done","summary":"模型不该被调用"}'] });
+    await h.engine.command(task);
+    await until(() => isDone(h));
+    assert.equal(h.modelCalls, 0, task);
+    assert.equal(h.prepareCalls.length, 0, task);
+    assert.deepEqual(h.requests, [{ op: 'key', params: { keys } }], task);
+    const done = h.events.filter((e) => e.type === 'done');
+    assert.equal(done.length, 1, task);
+    assert.equal(done[0].summary, summary, task);
+    assert.equal(done[0].stats.steps, 1, task);
+    assert.equal(done[0].stats.actionCount, 1, task);
+    assert.equal(done[0].stats.modelMs, 0, task);
+    assert.equal(done[0].stats.tokensEst, 0, task);
+    assert.ok(done[0].stats.elapsedMs >= 0, task);
+    assert.ok(h.events.some((e) => e.type === 'assistant'), task);
+    assert.ok(h.events.some((e) => e.type === 'action' && e.action.action === 'key' && e.action.result.ok === true), task);
+    assert.ok(h.events.some((e) => e.type === 'state' && e.state === 'acting'), task);
+    assert.equal(h.events.filter((e) => e.type === 'state').pop().state, 'idle', task);
+    assert.equal(h.engine.snapshot().status, 'idle', task);
+    assert.equal(h.engine.snapshot().stats.tokensEst, 0, task);
+    assert.equal(h.captures, 0, task);
+    assert.equal(h.foregroundCalls.length, 0, task);
+  }
+  // the native bridge reports platform "windows"; matching is case-insensitive
+  for (const platform of ['windows', 'Windows']) {
+    const h = harness({ platform, replies: ['{"action":"done","summary":"模型不该被调用"}'] });
+    await h.engine.command('Open Calendar');
+    await until(() => isDone(h));
+    assert.equal(h.modelCalls, 0, platform);
+    assert.deepEqual(h.requests, [{ op: 'key', params: { keys: 'win+n' } }], platform);
+    assert.equal(h.events.find((e) => e.type === 'done').summary, '已打开日历');
+  }
+});
+
+test('macros: non-matching task on Windows still goes through the model normally', async () => {
+  const h = harness({ platform: 'win32', replies: ['{"action":"done","summary":"模型结果"}'] });
+  await h.engine.command('帮我写一封信');
+  await until(() => isDone(h));
+  assert.equal(h.modelCalls, 1);
+  assert.equal(h.prepareCalls.length, 1);
+  assert.deepEqual(h.requests, []);
+  assert.equal(h.events.find((e) => e.type === 'done').summary, '模型结果');
+});
+
+test('macros: non-Windows platforms skip the macro and use the model', async () => {
+  for (const platform of ['linux', 'darwin', undefined, '']) {
+    const h = harness({ platform, replies: ['{"action":"done","summary":"模型完成"}'] });
+    await h.engine.command('打开日历');
+    await until(() => isDone(h));
+    assert.equal(h.modelCalls, 1, String(platform));
+    assert.deepEqual(h.requests, [], String(platform));
+    assert.equal(h.events.find((e) => e.type === 'done').summary, '模型完成');
+    assert.ok(h.prepareCalls[0]);
+  }
+});
+
+test('macros: execute failure falls back to the normal model flow', async () => {
+  const h = harness({
+    platform: 'win32',
+    replies: ['{"action":"done","summary":"模型兜底"}'],
+    onRequest: async (op) => { if (op === 'key') throw new Error('bridge key failed'); },
+  });
+  await h.engine.command('打开日历');
+  await until(() => isDone(h));
+  assert.equal(h.modelCalls, 1);
+  assert.equal(h.events.some((e) => e.type === 'done' && e.summary === '已打开日历'), false);
+  const done = h.events.filter((e) => e.type === 'done');
+  assert.equal(done.length, 1);
+  assert.equal(done[0].summary, '模型兜底');
+  assert.equal(h.engine.snapshot().lastError, null);
+});
+
+test('macros: abort during macro execution stops without calling the model or reporting done', async () => {
+  const h = harness({
+    platform: 'win32',
+    replies: ['{"action":"done","summary":"should not run"}'],
+    onRequest: async (op, params, api) => { if (op === 'key') api.engine.stop(); },
+  });
+  await h.engine.command('打开设置');
+  await until(() => h.engine.snapshot().status === 'idle' && h.requestTimes.length === 1);
+  await delay(50);
+  assert.equal(h.modelCalls, 0);
+  assert.equal(h.events.some((e) => e.type === 'done'), false);
+  assert.equal(h.events.some((e) => e.type === 'error'), false);
+});
+
+test('macros: work without any model configured; platform comes from bridge.start()', async () => {
+  const events = [];
+  const requests = [];
+  let started = 0;
+  const bridge = {
+    proc: null,
+    start: async () => { started++; bridge.proc = { fake: true }; return { ready: true, platform: 'win32' }; },
+    request: async (op, params) => { requests.push({ op, params }); return { ok: true }; },
+    capture: async () => { throw new Error('capture should not be called'); },
+  };
+  const engine = createEngine({ ctx: { get: () => undefined }, bridge, log: () => {}, settings: () => ({}) });
+  engine.subscribe((e) => events.push(e));
+  await engine.command('打开日历');
+  await until(() => events.some((e) => e.type === 'done') && engine.snapshot().status === 'idle');
+  assert.equal(started, 1);
+  assert.deepEqual(requests, [{ op: 'key', params: { keys: 'win+n' } }]);
+  const done = events.find((e) => e.type === 'done');
+  assert.equal(done.summary, '已打开日历');
+  assert.equal(done.stats.steps, 1);
+  assert.equal(done.stats.actionCount, 1);
+  assert.equal(done.stats.tokensEst, 0);
+  assert.equal(events.some((e) => e.type === 'error'), false);
+});
+
+test('macros: no model and no matching macro still fails with the original error status', async () => {
+  const events = [];
+  const bridge = { proc: { fake: true }, request: async () => ({ ok: true }), capture: async () => { throw new Error('no capture'); } };
+  const engine = createEngine({ ctx: { get: () => undefined }, bridge, log: () => {}, settings: () => ({}) });
+  engine.subscribe((e) => events.push(e));
+  await engine.command('随便做点什么');
+  await until(() => events.some((e) => e.type === 'error'));
+  await delay(30);
+  assert.equal(engine.snapshot().status, 'error');
+  assert.equal(engine.snapshot().lastError, '未找到默认模型（agentDefaultModel 为空）');
+  assert.equal(events.some((e) => e.type === 'done'), false);
+});
+
+// ----------------------------------------------------------------- cost budget
+
+test('budget: maxModelCalls stops before the next model call with the exact error', async () => {
+  const h = harness({
+    settings: () => ({ maxModelCalls: 2 }),
+    replies: ['{"action":"move","x":1,"y":1}'],
+    frames: (n) => 'F' + n,
+  });
+  await h.engine.command('调用次数上限');
+  await until(() => h.events.some((e) => e.type === 'error') && h.engine.snapshot().status === 'idle');
+  assert.equal(h.modelCalls, 2);
+  assert.equal(h.requests.length, 2);
+  const err = h.events.find((e) => e.type === 'error');
+  assert.equal(err.error, '达到模型调用次数预算 (2)');
+  assert.equal(h.engine.snapshot().lastError, '达到模型调用次数预算 (2)');
+  assert.equal(err.stats.steps, 2);
+  assert.equal(err.stats.actionCount, 2);
+  assert.ok(err.stats.tokensEst > 0);
+  assert.equal(h.events.some((e) => e.type === 'done'), false);
+
+  // reaching the limit on the final call is fine when the reply is done
+  const h2 = harness({ settings: () => ({ maxModelCalls: 1 }), replies: ['{"action":"done","summary":"ok"}'] });
+  await h2.engine.command('一次就完成');
+  await until(() => isDone(h2));
+  assert.equal(h2.modelCalls, 1);
+  assert.equal(h2.events.some((e) => e.type === 'error'), false);
+});
+
+test('budget: maxTokensPerTask stops before the next step once the estimate exceeds it', async () => {
+  const h = harness({
+    settings: () => ({ maxTokensPerTask: 900 }),
+    replies: ['{"action":"move","x":1,"y":1}', '{"action":"done","summary":"never"}'],
+    frames: (n) => 'F' + n,
+  });
+  await h.engine.command('token 上限');
+  await until(() => h.events.some((e) => e.type === 'error') && h.engine.snapshot().status === 'idle');
+  assert.equal(h.modelCalls, 1);
+  assert.equal(h.requests.length, 1);
+  const err = h.events.find((e) => e.type === 'error');
+  assert.equal(err.error, '达到 token 预算上限（估算）');
+  assert.ok(err.stats.tokensEst > 900);
+  assert.equal(h.events.some((e) => e.type === 'done'), false);
+
+  const h2 = harness({
+    settings: () => ({ maxTokensPerTask: 1000000 }),
+    replies: ['{"action":"move","x":1,"y":1}', '{"action":"done","summary":"budget ok"}'],
+    frames: (n) => 'F' + n,
+  });
+  await h2.engine.command('宽松预算');
+  await until(() => isDone(h2));
+  assert.equal(h2.modelCalls, 2);
+  assert.equal(h2.events.some((e) => e.type === 'error'), false);
+  assert.equal(h2.events.find((e) => e.type === 'done').summary, 'budget ok');
+
+  const h3 = harness({
+    settings: () => ({ maxTokensPerTask: 0, maxModelCalls: 0 }),
+    replies: ['{"action":"move","x":1,"y":1}', '{"action":"move","x":2,"y":2}', '{"action":"done","summary":"unlimited"}'],
+    frames: (n) => 'F' + n,
+  });
+  await h3.engine.command('零预算不限');
+  await until(() => isDone(h3));
+  assert.equal(h3.modelCalls, 3);
+});
+
+test('budget: stats.tokensEst matches the per-call estimate and resets on each new task', async () => {
+  const expectedUserText = 'Current screen: ' + JSON.stringify({ image: { width: 1400, height: 933 }, screen: { width: 3120, height: 2080 } });
+  const estimate = (sys) => Math.floor((sys.length + expectedUserText.length) / 4) + 800;
+  const h = harness({
+    replies: [
+      '{"action":"move","x":1,"y":1}',
+      '{"action":"done","summary":"ok"}',
+      '{"action":"done","summary":"second"}',
+    ],
+    frames: (n) => 'F' + n,
+  });
+  await h.engine.command('第一次');
+  await until(() => isDone(h));
+  assert.equal(h.modelCalls, 2);
+  assert.equal(h.systems.length, 2);
+  const first = h.events.filter((e) => e.type === 'done')[0];
+  const exp1 = estimate(h.systems[0]) + estimate(h.systems[1]);
+  assert.equal(first.stats.tokensEst, exp1);
+  assert.equal(h.engine.snapshot().stats.tokensEst, exp1);
+  await h.engine.command('第二次');
+  await until(() => h.events.filter((e) => e.type === 'done').length === 2 && h.engine.snapshot().status === 'idle');
+  assert.equal(h.modelCalls, 3);
+  const second = h.events.filter((e) => e.type === 'done')[1];
+  assert.equal(second.stats.tokensEst, estimate(h.systems[2]));
+  assert.notEqual(second.stats.tokensEst, exp1);
+  assert.equal(h.engine.snapshot().stats.tokensEst, estimate(h.systems[2]));
+});
+
+// --------------------------------------------------------- reasoningEffort fallback
+
+test('effort: prepareCall reasoning error retries without reasoningEffort, and later calls/tasks omit it', async () => {
+  let failures = 0;
+  const h = harness({
+    settings: () => ({ reasoningEffort: 'high' }),
+    prepareCall: async (params) => {
+      if ('reasoningEffort' in params) { failures++; throw new Error('Unsupported parameter: reasoningEffort'); }
+    },
+    replies: ['{"action":"move","x":1,"y":1}', '{"action":"done","summary":"first task ok"}', '{"action":"done","summary":"second task ok"}'],
+    frames: (n) => 'F' + n,
+  });
+  await h.engine.command('第一个任务');
+  await until(() => isDone(h));
+  assert.equal(failures, 1);
+  assert.equal(h.modelCalls, 2);
+  assert.equal(h.prepareCalls.length, 2);
+  for (const p of h.prepareCalls) {
+    assert.equal('reasoningEffort' in p, false);
+    assert.equal(p.provider, 'p');
+    assert.equal(p.model, 'm');
+    assert.equal(p.maxTokens, 140);
+  }
+  assert.equal(h.events.find((e) => e.type === 'done').summary, 'first task ok');
+
+  await h.engine.command('第二个任务');
+  await until(() => h.events.filter((e) => e.type === 'done').length === 2 && h.engine.snapshot().status === 'idle');
+  assert.equal(failures, 1);
+  assert.equal(h.modelCalls, 3);
+  assert.equal(h.prepareCalls.length, 3);
+  assert.equal('reasoningEffort' in h.prepareCalls[2], false);
+  assert.equal(h.events.some((e) => e.type === 'error'), false);
+});
+
+test('effort: failed retry rethrows the original error and non-reasoning errors are not retried', async () => {
+  let attempts = 0;
+  const h = harness({
+    settings: () => ({ reasoningEffort: 'high' }),
+    prepareCall: async (params) => {
+      attempts++;
+      if ('reasoningEffort' in params) throw new Error('reasoning effort not allowed');
+      throw new Error('quota exceeded');
+    },
+  });
+  await h.engine.command('重试失败');
+  await until(() => h.events.some((e) => e.type === 'error') && h.engine.snapshot().status === 'idle');
+  assert.equal(attempts, 2);
+  assert.equal(h.modelCalls, 0);
+  assert.equal(h.events.find((e) => e.type === 'error').error, 'reasoning effort not allowed');
+  assert.equal(h.events.filter((e) => e.type === 'error')[0].stats.tokensEst, 0);
+  assert.equal(h.events.some((e) => e.type === 'done'), false);
+
+  let attempts2 = 0;
+  const h2 = harness({
+    settings: () => ({ reasoningEffort: 'high' }),
+    prepareCall: async () => { attempts2++; throw new Error('network unreachable'); },
+  });
+  await h2.engine.command('别的原因');
+  await until(() => h2.events.some((e) => e.type === 'error') && h2.engine.snapshot().status === 'idle');
+  assert.equal(attempts2, 1);
+  assert.equal(h2.events.find((e) => e.type === 'error').error, 'network unreachable');
 });

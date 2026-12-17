@@ -23,14 +23,14 @@ window.__ModuleLoader__.load({
 
     const DEFAULT_UI_SETTINGS = {
       enabled: true, autoListen: true, wakeWord: '', vadThreshold: 0.022, endSilenceMs: 1400, minSpeechMs: 350, maxUtteranceMs: 45000,
-      ttsEnabled: true, language: 'auto',
+      ttsEnabled: true, memoryEnabled: true, maxTokensPerTask: 0, maxModelCalls: 0, language: 'auto',
       modelMode: 'follow', provider: '', model: '', reasoningEffort: 'low', maxTokensPerStep: 140,
       screenshotWidth: 1100, screenshotQuality: 60, gridOverlay: true,
       maxSteps: 24, taskTimeoutSec: 120, noChangeStopSteps: 4, sameActionStopCount: 3,
       confirmMode: 'risky', blockedApps: [], emergencyHotkey: 'Ctrl+Alt+Esc',
       uiLanguage: 'auto', orbSize: 58, reduceMotion: false, showStatusChip: true,
     };
-    const NUMERIC_SETTING_KEYS = ['vadThreshold', 'endSilenceMs', 'minSpeechMs', 'maxUtteranceMs', 'maxTokensPerStep', 'screenshotWidth', 'screenshotQuality', 'maxSteps', 'taskTimeoutSec', 'noChangeStopSteps', 'sameActionStopCount', 'orbSize'];
+    const NUMERIC_SETTING_KEYS = ['vadThreshold', 'endSilenceMs', 'minSpeechMs', 'maxUtteranceMs', 'maxTokensPerStep', 'maxTokensPerTask', 'maxModelCalls', 'screenshotWidth', 'screenshotQuality', 'maxSteps', 'taskTimeoutSec', 'noChangeStopSteps', 'sameActionStopCount', 'orbSize'];
 
     // ── pure voice helpers (no DOM/React; node self-check extracts this block) ──
     const STOP_WORDS = ['停', '停下', '停止', '取消', '算了', '不要', '不用了', '别做了', 'stop', 'stop it', 'cancel', 'never mind', 'forget it', 'abort', 'quiet'].map(normText);
@@ -40,6 +40,7 @@ window.__ModuleLoader__.load({
     function isStopWord(s) { return STOP_WORDS.indexOf(normText(s)) >= 0; }
     const HISTORY_KEY = 'swoop-history';
     const HISTORY_MAX = 50;
+    const TASK_ACTIONS_MAX = 40;
     function loadHistory() {
       try {
         const j = JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]');
@@ -51,6 +52,20 @@ window.__ModuleLoader__.load({
       list.push(entry);
       const out = list.slice(-HISTORY_MAX);
       try { localStorage.setItem(HISTORY_KEY, JSON.stringify(out)); } catch (e) {}
+      return out;
+    }
+    function clearHistory() {
+      try { localStorage.removeItem(HISTORY_KEY); } catch (e) {}
+    }
+    // action timeline for the running task: keep only the latest TASK_ACTIONS_MAX lines
+    function pushActionLine(list, line) {
+      const out = (Array.isArray(list) ? list : []).concat([String(line == null ? '' : line)]);
+      return out.slice(-TASK_ACTIONS_MAX);
+    }
+    // expanded records in the History block: stable key -> true
+    function toggleExpanded(map, key) {
+      const out = Object.assign({}, map && typeof map === 'object' ? map : {});
+      if (out[key]) delete out[key]; else out[key] = true;
       return out;
     }
     // stats over the whole history; entries missing elapsedMs/steps are left out of the per-step average
@@ -311,6 +326,22 @@ window.__ModuleLoader__.load({
 .sw-hist-sub{ margin-top:3px; display:flex; gap:8px; font-size:11px; color:rgba(242,245,251,.5); }
 .sw-hist-task{ flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .sw-hist-meta{ flex:none; font-variant-numeric:tabular-nums; }
+.sw-hist-head{ display:flex; align-items:baseline; justify-content:space-between; gap:10px; }
+.sw-hist-head .sw-hist-sum{ flex:1; min-width:0; }
+.sw-hist-clear{ flex:none; padding:0; border:none; background:none; color:#ff8e84; font:inherit; font-size:11.5px; cursor:pointer; }
+.sw-hist-clear:hover{ color:#ffb3ab; text-decoration:underline; }
+.sw-hist-item{ cursor:pointer; }
+.sw-hist-item.open{ background:rgba(255,255,255,.08); }
+.sw-hist-item.fail.open{ background:rgba(255,90,77,.1); }
+.sw-hist-toggle:hover .sw-hist-main, .sw-hist-item.open .sw-hist-main{ color:#fff; }
+.sw-hist-caret{ flex:none; font-size:10px; line-height:1.45; color:rgba(242,245,251,.42); }
+.sw-hist-detail{ margin-top:8px; padding-top:8px; border-top:1px dashed rgba(255,255,255,.1); display:flex; flex-direction:column; gap:4px; font-size:12px; line-height:1.5; cursor:auto; }
+.sw-hist-k{ margin-top:4px; font-size:10.5px; letter-spacing:.06em; color:rgba(242,245,251,.42); }
+.sw-hist-k:first-child{ margin-top:0; }
+.sw-hist-full{ color:#f2f5fb; white-space:pre-wrap; word-break:break-word; }
+.sw-hist-steps{ margin:0; padding:0; list-style:none; display:flex; flex-direction:column; gap:2px; font-family:Consolas,'SF Mono',monospace; font-size:11px; color:rgba(242,245,251,.68); }
+.sw-hist-steps li{ word-break:break-word; }
+.sw-hist-na{ font-size:11.5px; color:rgba(242,245,251,.42); }
 `;
 
     const STATUS = {
@@ -391,6 +422,7 @@ window.__ModuleLoader__.load({
       const [saveNote, setSaveNote] = useState('');
       const [saveErr, setSaveErr] = useState(false);
       const [history, setHistory] = useState(function () { return loadHistory(); });
+      const [expanded, setExpanded] = useState({});
       const [pos, setPos] = useState(function () {
         try { var v = localStorage.getItem('swoop-orb-x'); if (v != null) return Number(v); } catch (e) {}
         return Math.round((typeof window !== 'undefined' ? window.innerWidth : 1200) / 2 - 29);
@@ -408,6 +440,7 @@ window.__ModuleLoader__.load({
       const sendTimesRef = useRef([]);
       const lastTaskRef = useRef('');
       const taskActiveRef = useRef(false);
+      const currentActionsRef = useRef([]);
       const discardRef = useRef(null);
       const noticeTimer = useRef(null);
       const sheetOpenRef = useRef(false);
@@ -475,7 +508,15 @@ window.__ModuleLoader__.load({
           if (ev.snapshot) setSnap(ev.snapshot);
           if (ev.type === 'state') setSnap(function (s) { return s ? Object.assign({}, s, { status: ev.state, task: ev.task || s.task }) : s; });
           if (ev.type === 'assistant' && ev.say) { setSay(ev.say); addMsg('bot', ev.say); }
-          if (ev.type === 'action' && ev.action) addMsg('act', actionLine(ev.action));
+          if (ev.type === 'task') { currentActionsRef.current = []; if (ev.task) lastTaskRef.current = String(ev.task); }
+          if (ev.type === 'action' && ev.action) {
+            const base = actionLine(ev.action);
+            if (base) {
+              const line = base + (ev.action.result && ev.action.result.ok === false ? ' ✗' : '');
+              addMsg('act', line);
+              currentActionsRef.current = pushActionLine(currentActionsRef.current, line);
+            }
+          }
           if (ev.type === 'confirm-request') setConfirmReq({ text: ev.confirm });
           if (ev.type === 'ask') { setAsk(ev.question || ''); addMsg('bot', ev.question || ''); if (speakRef.current) speakRef.current(ev.question || ''); }
           if (ev.type === 'done') {
@@ -483,18 +524,22 @@ window.__ModuleLoader__.load({
             var doneText = (ev.summary && String(ev.summary).trim()) ? String(ev.summary).trim() : t('完成啦', 'Done');
             addMsg('ok', '✓ ' + doneText);
             taskActiveRef.current = false;
-            setHistory(pushHistory({ t: Date.now(), task: lastTaskRef.current, summary: doneText, ok: true, steps: ev.stats?.steps, elapsedMs: ev.stats?.elapsedMs }));
+            var doneActions = currentActionsRef.current.slice();
+            currentActionsRef.current = [];
+            setHistory(pushHistory({ t: Date.now(), task: lastTaskRef.current, summary: doneText, ok: true, actions: doneActions, steps: ev.stats?.steps, elapsedMs: ev.stats?.elapsedMs }));
             if (speakRef.current) speakRef.current(doneText);
           }
           if (ev.type === 'error') {
             addMsg('err', ev.error || 'error');
             if (taskActiveRef.current) {
               taskActiveRef.current = false;
-              setHistory(pushHistory({ t: Date.now(), task: lastTaskRef.current, ok: false, error: ev.error || '', steps: ev.stats?.steps }));
+              var errActions = currentActionsRef.current.slice();
+              currentActionsRef.current = [];
+              setHistory(pushHistory({ t: Date.now(), task: lastTaskRef.current, ok: false, error: ev.error || '', actions: errActions, steps: ev.stats?.steps }));
             }
           }
           if (ev.type === 'confirm') setConfirmReq(null);
-          if (ev.type === 'stop') { taskActiveRef.current = false; setSay(''); setAsk(null); setConfirmReq(null); addMsg('sys', t('已停止', 'Stopped')); }
+          if (ev.type === 'stop') { taskActiveRef.current = false; currentActionsRef.current = []; setSay(''); setAsk(null); setConfirmReq(null); addMsg('sys', t('已停止', 'Stopped')); }
           if (ev.type === 'declined') addMsg('sys', t('已取消该动作', 'Action cancelled'));
         };
         return function () { alive = false; es.close(); };
@@ -700,6 +745,7 @@ window.__ModuleLoader__.load({
         if (!text) return;
         lastTaskRef.current = text;
         taskActiveRef.current = true;
+        currentActionsRef.current = [];
         setInput(''); setConfirmReq(null); setAsk(null);
         addMsg('user', text);
         post('command', { text: text });
@@ -809,6 +855,12 @@ window.__ModuleLoader__.load({
           });
       }, [draft, saving]);
 
+      const clearHist = useCallback(function () {
+        clearHistory();
+        setHistory([]);
+        setExpanded({});
+      }, []);
+
       // ── settings sheet (only rendered while open; draft never touches live state until Save) ──
       function row(label, ctl) {
         return h('div', { className: 'sw-set-row' }, h('div', { className: 'sw-set-label' }, label), h('div', { className: 'sw-set-ctl' }, ctl));
@@ -850,6 +902,7 @@ window.__ModuleLoader__.load({
           checkRow(t('启用 Swoop', 'Enable Swoop'), 'enabled'),
           checkRow(t('自动监听', 'Auto-listen'), 'autoListen'),
           checkRow(t('语音播报', 'Speak replies'), 'ttsEnabled'),
+          checkRow(t('记住最近任务', 'Remember recent tasks'), 'memoryEnabled'),
           h('div', { className: 'sw-set-group' }, t('语音', 'Voice')),
           row(t('唤醒词（留空 = 不限制）', 'Wake word (blank = any)'), textInput('wakeWord', 'Swoop')),
           rangeRow(t('开口灵敏度', 'Mic threshold'), 'vadThreshold', 0.008, 0.08, 0.002, function (v) { return v.toFixed(3); }),
@@ -861,6 +914,8 @@ window.__ModuleLoader__.load({
           draft.modelMode === 'custom' ? row(t('模型', 'Model'), textInput('model', 'model')) : null,
           row(t('思考强度', 'Reasoning effort'), selectInput('reasoningEffort', [['low', 'low'], ['medium', 'medium'], ['high', 'high']])),
           row(t('每步最大 tokens', 'Max tokens per step'), numInput('maxTokensPerStep', 64, 800)),
+          row(t('单任务 token 预算 (0=不限)', 'Token budget per task (0 = off)'), numInput('maxTokensPerTask', 0, 5000000)),
+          row(t('单任务模型调用次数预算 (0=不限)', 'Model calls budget per task (0 = off)'), numInput('maxModelCalls', 0, 500)),
           h('div', { className: 'sw-set-group' }, t('画面', 'Screen')),
           row(t('截图宽度 (px)', 'Screenshot width (px)'), numInput('screenshotWidth', 600, 1920)),
           row(t('截图质量', 'Screenshot quality'), numInput('screenshotQuality', 30, 90)),
@@ -873,10 +928,12 @@ window.__ModuleLoader__.load({
           rangeRow(t('浮球大小', 'Orb size'), 'orbSize', 40, 96, 1, function (v) { return v + ' px'; }),
           checkRow(t('状态标签', 'Status chip'), 'showStatusChip'),
           h('div', { className: 'sw-set-group' }, t('历史 · History', 'History · 历史')),
-          h('div', { className: 'sw-hist-sum' },
-            t('今日 ', 'Today ') + histSum.today + t(' 次', '') + ' · ' +
-            t('成功率 ', 'Success ') + (histSum.rate == null ? '—' : histSum.rate + '%') + ' · ' +
-            t('平均每步 ', 'Avg/step ') + (histSum.avgStepMs == null ? '—' : (histSum.avgStepMs / 1000).toFixed(2) + 's')),
+          h('div', { className: 'sw-hist-head' },
+            h('div', { className: 'sw-hist-sum' },
+              t('今日 ', 'Today ') + histSum.today + t(' 次', '') + ' · ' +
+              t('成功率 ', 'Success ') + (histSum.rate == null ? '—' : histSum.rate + '%') + ' · ' +
+              t('平均每步 ', 'Avg/step ') + (histSum.avgStepMs == null ? '—' : (histSum.avgStepMs / 1000).toFixed(2) + 's')),
+            h('button', { type: 'button', className: 'sw-hist-clear', onClick: clearHist }, t('清除历史', 'Clear history'))),
           histRecent.length === 0
             ? h('div', { className: 'sw-hist-empty' }, t('暂无任务记录', 'No tasks yet'))
             : h('div', { className: 'sw-hist-list' }, histRecent.map(function (x, i) {
@@ -888,14 +945,29 @@ window.__ModuleLoader__.load({
                 const hasMs = x.elapsedMs != null && isFinite(Number(x.elapsedMs));
                 const meta = (hasSteps ? Number(x.steps) + t(' 步', ' steps') : '') +
                   (hasSteps && hasMs ? ' · ' : '') + (hasMs ? (Math.max(0, Number(x.elapsedMs)) / 1000).toFixed(1) + 's' : '');
-                return h('div', { key: (x.t || 0) + '-' + i, className: 'sw-hist-item' + (ok ? '' : ' fail') },
-                  h('div', { className: 'sw-hist-line' },
+                const key = (x.t || 0) + '-' + (history.length - 1 - i);
+                const open = !!expanded[key];
+                const acts = Array.isArray(x.actions) ? x.actions : [];
+                const toggle = function () { setExpanded(function (m) { return toggleExpanded(m, key); }); };
+                return h('div', { key: key, className: 'sw-hist-item' + (ok ? '' : ' fail') + (open ? ' open' : ''), onClick: toggle },
+                  h('div', { className: 'sw-hist-line sw-hist-toggle', role: 'button', tabIndex: 0, 'aria-expanded': open,
+                      onKeyDown: function (e) { if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') { e.preventDefault(); toggle(); } } },
+                    h('span', { className: 'sw-hist-caret', 'aria-hidden': 'true' }, open ? '▾' : '▸'),
                     h('span', { className: 'sw-hist-ic' }, ok ? '✓' : '✗'),
                     h('span', { className: 'sw-hist-main' }, main),
                     h('span', { className: 'sw-hist-when' }, fmtWhen(x.t, Date.now()))),
                   (taskShort || meta) ? h('div', { className: 'sw-hist-sub' },
                     h('span', { className: 'sw-hist-task' }, taskShort),
-                    meta ? h('span', { className: 'sw-hist-meta' }, meta) : null) : null);
+                    meta ? h('span', { className: 'sw-hist-meta' }, meta) : null) : null,
+                  open ? h('div', { className: 'sw-hist-detail', onClick: function (e) { e.stopPropagation(); } },
+                    h('div', { className: 'sw-hist-k' }, t('任务', 'Task')),
+                    h('div', { className: 'sw-hist-full sw-hist-task-full' }, task || '—'),
+                    h('div', { className: 'sw-hist-k' }, ok ? t('结果', 'Result') : t('错误', 'Error')),
+                    h('div', { className: 'sw-hist-full sw-hist-result-full' }, main || '—'),
+                    h('div', { className: 'sw-hist-k' }, t('动作时间线', 'Action timeline')),
+                    acts.length === 0
+                      ? h('div', { className: 'sw-hist-na' }, t('无步骤记录', 'No steps recorded'))
+                      : h('ol', { className: 'sw-hist-steps' }, acts.map(function (a, j) { return h('li', { key: j }, String(a == null ? '' : a)); }))) : null);
               })),
           h('div', { className: 'sw-set-foot' },
             h('span', { className: 'sw-set-note' + (saveErr ? ' err' : '') }, saveNote === '__saved__' ? t('已保存', 'Saved') : saveNote),
