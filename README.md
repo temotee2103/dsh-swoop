@@ -30,6 +30,15 @@ it watches your screen, listens to you, and drives the mouse and keyboard for yo
 
 ---
 
+## Field verification (v0.15.0)
+
+- **Real model, live host**: an observe-only task ran through the running DSH host with the configured default model `deepseek-official/deepseek-flash` — 1 step, `lastError: null`, raw reply `{"action":"done","summary":"当前前台是 Microsoft Edge 浏览器，正在显示 GitHub 上的 temotee2103/dsh-swoop 仓库页面。"}` (an earlier call in the same session returned prose instead of JSON — real-model flakiness, recorded in docs/VERIFICATION.md).
+- **Global emergency hotkey, real key press**: Ctrl+Alt+Esc sent via keybd_event → bridge emitted `{"event":"emergency","name":"hotkey"}` in **172.3 ms** (PASS).
+- **Real-desktop drag & paste**: own temporary Tk window through the real bridge — paste of Chinese + emoji + newline matched exactly; drag press=1/moves=24/release=1 with 0.00 px endpoint error; clipboard restored; bridge exit 0 (PASS).
+- **GitHub Actions**: CI on the v0.14.0 push — windows-latest, ubuntu-latest, macos-latest all success.
+- **Local suite**: `node --test tests/` → 63 pass; `node scripts/verify.mjs` → 9/9.
+- Still not verified: TTS played aloud / real microphone end-to-end, macOS/Linux real hardware input, multi-monitor capture, DSH built-in settings projection.
+
 ## What's new in v0.14 — task macros, budgets, history replay, real drag/paste proof
 
 - **Windows task macros** (no model call): “打开日历 / open calendar” → `Win+N`, “打开设置 / open settings” → `Win+I`, “任务管理器 / task manager” → `Ctrl+Shift+Esc`. Only on Windows; if the key op fails it falls back to the normal model flow; abort-safe; works without a model configured. `stats` show `modelMs:0`.
