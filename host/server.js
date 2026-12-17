@@ -1,6 +1,7 @@
 /** Same-origin routes on the DSH web server: /api/swoop/* */
 import { getSettings, updateSettings } from './settings.js';
 import { transcribeWithWhisper } from './local-whisper.js';
+import { createRealtimeSession, DEFAULT_REALTIME_MODEL, encodeWsFrame, createWsDecoder, wsAcceptKey } from './live.js';
 
 const PREFIX = '/api/swoop';
 
@@ -38,6 +39,13 @@ export function registerRoutes(ctx, engine, helpers) {
   const add = (kind, path, handler) => {
     disposers.push(webServer.register({ kind, path, handler }));
   };
+  const log = typeof helpers.log === 'function' ? helpers.log : () => {};
+  let wsBridge = false;
+  // BYO key + explicit opt-in; available only means the env key exists (never exposes the key itself).
+  const realtimeInfo = () => {
+    const s = getSettings();
+    return { available: !!process.env.OPENAI_API_KEY, mode: s.realtimeMode, model: s.realtimeModel, ws: wsBridge };
+  };
 
   add('exact', `${PREFIX}/status`, async (req, res) => {
     if (req.method !== 'GET') return json(res, 405, { error: 'method' });
@@ -45,11 +53,34 @@ export function registerRoutes(ctx, engine, helpers) {
       const snap = engine.snapshot();
       const sel = engine.modelSelection();
       const modelInfo = sel ? await engine.detectModelInfo(sel) : null;
-      json(res, 200, { ok: true, ...snap, platform: process.platform, modelInfo, settings: getSettings() });
+      json(res, 200, { ok: true, ...snap, platform: process.platform, modelInfo, settings: getSettings(), realtime: realtimeInfo() });
     } catch (err) {
       json(res, 500, { ok: false, error: String(err?.message || err) });
     }
   });
+
+  add('exact', `${PREFIX}/realtime`, (req, res) => {
+    if (req.method !== 'GET') return json(res, 405, { error: 'method' });
+    json(res, 200, { ok: true, ...realtimeInfo() });
+  });
+
+  // Real-time voice relay: browser ⇄ this process ⇄ OpenAI Realtime (the API key stays server-side).
+  if (typeof webServer.registerUpgrade === 'function') {
+    try {
+      disposers.push(webServer.registerUpgrade({
+        path: `${PREFIX}/realtime`,
+        handler: (req, socket, head) => {
+          try { relayRealtime(req, socket, head, helpers || {}); }
+          catch (err) { log(`swoop: realtime relay failed (${String(err?.message || err)})`); try { socket.destroy(); } catch {} }
+        },
+      }));
+      wsBridge = true;
+    } catch (err) {
+      log(`swoop: realtime upgrade route not registered (${String(err?.message || err)}) — segmented STT stays active`);
+    }
+  } else {
+    log('swoop: webServer has no registerUpgrade — realtime bridge unavailable, segmented STT stays active');
+  }
 
   add('exact', `${PREFIX}/settings`, async (req, res) => {
     if (req.method === 'GET') return json(res, 200, { ok: true, settings: getSettings() });
@@ -187,4 +218,151 @@ export function registerRoutes(ctx, engine, helpers) {
   });
 
   return () => { for (const d of disposers) { try { d(); } catch {} } };
+}
+
+function wsHttpError(socket, status, reason, message) {
+  const body = JSON.stringify({ ok: false, error: message });
+  try {
+    socket.end(`HTTP/1.1 ${status} ${reason}\r\nConnection: close\r\nContent-Type: application/json; charset=utf-8\r\nCache-Control: no-store\r\nContent-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`);
+  } catch {}
+}
+
+function relayRealtime(req, socket, head, helpers) {
+  const log = typeof helpers.log === 'function' ? helpers.log : () => {};
+  const key = req.headers['sec-websocket-key'];
+  if (req.method !== 'GET' || typeof key !== 'string' || String(req.headers.upgrade || '').toLowerCase() !== 'websocket') {
+    return wsHttpError(socket, 400, 'Bad Request', 'websocket upgrade required');
+  }
+  const settings = getSettings();
+  const apiKey = process.env.OPENAI_API_KEY;
+  if (!apiKey) return wsHttpError(socket, 503, 'Service Unavailable', 'OPENAI_API_KEY is not set');
+  if (settings.realtimeMode !== 'openai') return wsHttpError(socket, 409, 'Conflict', 'realtimeMode is not openai');
+
+  socket.write(
+    'HTTP/1.1 101 Switching Protocols\r\n' +
+    'Upgrade: websocket\r\n' +
+    'Connection: Upgrade\r\n' +
+    `Sec-WebSocket-Accept: ${wsAcceptKey(key)}\r\n\r\n`,
+  );
+
+  let closed = false;
+  let session = null;
+  const pendingAudio = []; // mic frames that arrive while the upstream session is still connecting (bounded)
+
+  function finish() {
+    if (closed) return;
+    closed = true;
+    pendingAudio.length = 0;
+    if (session) { try { session.close(); } catch {} }
+  }
+  function destroy() { finish(); try { socket.destroy(); } catch {} }
+  function sendFrame(opcode, payload) {
+    if (closed) return false;
+    try { socket.write(encodeWsFrame(opcode, payload)); return true; } catch { return false; }
+  }
+  function sendJson(obj) { return sendFrame(1, Buffer.from(JSON.stringify(obj), 'utf8')); }
+  function closeClient(code = 1000, reason = '') {
+    if (closed) return;
+    const reasonBuf = Buffer.from(String(reason || ''), 'utf8').subarray(0, 123);
+    const payload = Buffer.alloc(2 + reasonBuf.length);
+    payload.writeUInt16BE(code, 0);
+    reasonBuf.copy(payload, 2);
+    try { socket.write(encodeWsFrame(8, payload)); } catch {}
+    try { socket.end(); } catch {}
+    finish();
+  }
+
+  socket.on('close', destroy);
+  socket.on('error', destroy);
+  socket.on('end', destroy);
+
+  function onUpstream(ev) {
+    if (closed || !ev || typeof ev !== 'object') return;
+    switch (ev.type) {
+      case 'response.audio.delta':
+        if (typeof ev.delta === 'string' && ev.delta) {
+          const pcm = Buffer.from(ev.delta, 'base64');
+          if (pcm.length) sendFrame(2, pcm);
+        }
+        return;
+      case 'response.audio_transcript.delta':
+      case 'response.text.delta':
+        if (typeof ev.delta === 'string' && ev.delta) sendJson({ type: 'text', delta: ev.delta });
+        return;
+      case 'response.audio_transcript.done':
+        sendJson({ type: 'text_done', text: typeof ev.transcript === 'string' ? ev.transcript : '' });
+        return;
+      case 'response.text.done':
+        sendJson({ type: 'text_done', text: typeof ev.text === 'string' ? ev.text : '' });
+        return;
+      case 'response.done':
+        sendJson({ type: 'response_done' });
+        return;
+      case 'error': {
+        const message = String((ev.error && ev.error.message) || ev.message || 'realtime error');
+        sendJson({ type: 'error', message });
+        if (ev.source === 'connection') closeClient(1011, 'upstream connection error');
+        return;
+      }
+      default:
+        return;
+    }
+  }
+
+  try {
+    const make = typeof helpers.createRealtimeSession === 'function' ? helpers.createRealtimeSession : createRealtimeSession;
+    const model = typeof settings.realtimeModel === 'string' && settings.realtimeModel.trim() ? settings.realtimeModel.trim() : DEFAULT_REALTIME_MODEL;
+    session = make({
+      apiKey, model,
+      url: helpers.realtimeUrl, WebSocketImpl: helpers.realtimeWebSocketImpl,
+      onEvent: onUpstream,
+    });
+  } catch (err) {
+    log(`swoop: realtime session failed (${String(err?.message || err)})`);
+    sendJson({ type: 'error', message: String(err?.message || err) });
+    closeClient(1011, 'upstream init failed');
+    return;
+  }
+
+  if (session && session.ready && typeof session.ready.then === 'function') {
+    session.ready.then(() => {
+      if (closed) return;
+      while (pendingAudio.length) {
+        const buf = pendingAudio.shift();
+        if (!session.sendAudio(buf)) break;
+      }
+    }).catch((err) => {
+      if (closed) return;
+      log(`swoop: realtime upstream failed (${String(err?.message || err)})`);
+      closeClient(1011, 'upstream failed');
+    });
+  }
+
+  const decoder = createWsDecoder({
+    onMessage(opcode, data) {
+      if (closed || opcode !== 2 || !data || !data.length) return; // browser → server: binary PCM16 frames only
+      if (session && session.state === 'open') session.sendAudio(data);
+      else if (pendingAudio.length < 64) pendingAudio.push(data);
+    },
+    onControl(opcode, payload) {
+      if (opcode === 8) { // close handshake
+        if (!closed) {
+          try { socket.write(encodeWsFrame(8, Buffer.from([0x03, 0xe8]))); } catch {}
+          try { socket.end(); } catch {}
+        }
+        finish();
+      } else if (opcode === 9) {
+        sendFrame(10, payload);
+      }
+    },
+  });
+
+  socket.on('data', (chunk) => {
+    if (closed) return;
+    try { decoder.push(chunk); }
+    catch (err) { log(`swoop: realtime client frame error (${String(err?.message || err)})`); closeClient(1002, 'bad frame'); }
+  });
+  try {
+    if (head && head.length) decoder.push(head);
+  } catch (err) { closeClient(1002, 'bad frame'); }
 }

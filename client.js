@@ -24,6 +24,7 @@ window.__ModuleLoader__.load({
     const DEFAULT_UI_SETTINGS = {
       enabled: true, autoListen: true, wakeWord: '', vadThreshold: 0.022, endSilenceMs: 1400, minSpeechMs: 350, maxUtteranceMs: 45000,
       ttsEnabled: true, memoryEnabled: true, maxTokensPerTask: 0, maxModelCalls: 0, language: 'auto',
+      realtimeMode: 'off', realtimeModel: 'gpt-realtime-2.1-mini',
       modelMode: 'follow', provider: '', model: '', reasoningEffort: 'low', maxTokensPerStep: 140,
       screenshotWidth: 1100, screenshotQuality: 60, gridOverlay: true,
       maxSteps: 24, taskTimeoutSec: 120, noChangeStopSteps: 4, sameActionStopCount: 3,
@@ -275,6 +276,14 @@ window.__ModuleLoader__.load({
 .sw-mode button:disabled { cursor:default !important; }
 .sw-mini-status{ position:absolute; transform:translateX(-50%); background:rgba(8,11,18,.72); color:#f2f5fb; font-size:12px; padding:3px 10px; border-radius:12px; white-space:nowrap; pointer-events:none; backdrop-filter:blur(10px); }
 .sw-mini-say{ position:fixed; left:50%; bottom:42px; transform:translateX(-50%); max-width:640px; text-align:center; background:rgba(8,11,18,.74); color:#fff; font-size:15px; line-height:1.45; padding:8px 16px; border-radius:16px; pointer-events:none; z-index:81; backdrop-filter:blur(12px); }
+.sw-num-layer{ position:fixed; inset:0; z-index:9999; pointer-events:none; overflow:hidden; }
+.sw-num{ position:absolute; transform:translate(-50%,-50%); pointer-events:none; display:inline-flex; align-items:center; justify-content:center;
+  min-width:24px; height:24px; padding:0 6px; box-sizing:border-box; border-radius:999px; white-space:nowrap; font-variant-numeric:tabular-nums;
+  background:#2f7bff; color:#fff; font:700 12.5px/1 ui-sans-serif,system-ui,-apple-system,'Segoe UI',sans-serif;
+  border:1.5px solid rgba(255,255,255,.92); box-shadow:0 2px 8px rgba(8,20,60,.45), 0 0 0 1px rgba(10,30,90,.35); }
+.sw-num-label{ position:absolute; left:100%; top:50%; transform:translateY(-50%); margin-left:6px; max-width:96px; overflow:hidden; text-overflow:ellipsis;
+  padding:2px 6px; border-radius:6px; background:rgba(10,14,24,.84); color:#f2f5fb; border:1px solid rgba(255,255,255,.12);
+  font-weight:500; font-size:11px; line-height:1.35; box-shadow:0 2px 8px rgba(0,0,0,.35); }
 @media (prefers-reduced-motion: reduce){ .sw-orb, .sw-orb::before, .sw-core, .sw-empty .orb, .sw-ic, .sw-msg, .sw-ring { animation:none !important; } }
 .sw-root.sw-reduce-motion *, .sw-root.sw-reduce-motion *::before, .sw-root.sw-reduce-motion *::after { animation:none !important; transition:none !important; }
 .sw-orb.off{ filter:grayscale(.75); opacity:.62; }
@@ -364,6 +373,16 @@ window.__ModuleLoader__.load({
       return a.action;
     }
 
+    // candidates arrive in screenshot pixels: shot width = settings.screenshotWidth (default 1100), height ratio 0.6667
+    function numShotWidth(snap) {
+      const w = snap && snap.settings ? Number(snap.settings.screenshotWidth) : NaN;
+      return isFinite(w) && w > 0 ? w : 1100;
+    }
+    function shortNumLabel(label) {
+      const chars = Array.from(String(label == null ? '' : label));
+      return chars.length > 8 ? chars.slice(0, 8).join('') + '…' : chars.join('');
+    }
+
     function encodeWav(chunks, inRate) {
       var total = 0;
       for (var i = 0; i < chunks.length; i++) total += chunks[i].length;
@@ -396,6 +415,32 @@ window.__ModuleLoader__.load({
       return btoa(bin);
     }
 
+    // ── realtime voice helpers (pure; no DOM) ──
+    // Server /api/swoop/realtime: opt-in mode + env key present + WS upgrade route really registered.
+    function realtimeReady(j) { return !!(j && j.mode === 'openai' && j.available && j.ws !== false); }
+    // Mono float32 at the AudioContext rate → PCM16LE 24 kHz mono (OpenAI `audio/pcm` @24000).
+    function downsampleToPcm16(input, rate) {
+      var ratio = rate / 24000;
+      var outLen = rate === 24000 ? input.length : Math.floor(input.length / ratio);
+      var out = new Int16Array(outLen);
+      for (var i = 0; i < outLen; i++) {
+        var s;
+        if (rate === 48000) s = (input[i * 2] + input[i * 2 + 1]) / 2; // 48k→24k: average each pair, cheap anti-alias
+        else if (rate === 24000) s = input[i];
+        else if (rate > 24000) {
+          var a0 = Math.floor(i * ratio);
+          s = (input[a0] + (input[a0 + 1] == null ? input[a0] : input[a0 + 1])) / 2;
+        } else {
+          var pos = i * ratio; var i0 = Math.floor(pos); var frac = pos - i0;
+          var a = input[i0] || 0; var b = input[i0 + 1] == null ? a : input[i0 + 1];
+          s = a + (b - a) * frac;
+        }
+        if (s < -1) s = -1; else if (s > 1) s = 1;
+        out[i] = s < 0 ? Math.round(s * 0x8000) : Math.round(s * 0x7FFF);
+      }
+      return out;
+    }
+
     function SwoopOverlay() {
       const [mode, setMode] = useState(false);
       const [snap, setSnap] = useState(null);
@@ -423,6 +468,7 @@ window.__ModuleLoader__.load({
       const [saveErr, setSaveErr] = useState(false);
       const [history, setHistory] = useState(function () { return loadHistory(); });
       const [expanded, setExpanded] = useState({});
+      const [candidates, setCandidates] = useState([]);
       const [pos, setPos] = useState(function () {
         try { var v = localStorage.getItem('swoop-orb-x'); if (v != null) return Number(v); } catch (e) {}
         return Math.round((typeof window !== 'undefined' ? window.innerWidth : 1200) / 2 - 29);
@@ -450,6 +496,12 @@ window.__ModuleLoader__.load({
       const remoteRef = useRef(null);
       const uiRef = useRef(DEFAULT_UI_SETTINGS);
       const clickTimer = useRef(null);
+      const rtFailRef = useRef(false);
+      const rtTextRef = useRef('');
+      const rtFinalRef = useRef(false);
+      const startingRef = useRef(false);
+      const candSrcRef = useRef(null);
+      const candAtRef = useRef(0);
 
       const ui = srvSettings || DEFAULT_UI_SETTINGS;
       const enabled = ui.enabled !== false;
@@ -460,9 +512,28 @@ window.__ModuleLoader__.load({
       uiRef.current = ui;
       LANG_ZH = resolveUiZh(ui.uiLanguage);
 
+      // fresh check at the mic decision point (the status poll may be stale)
+      const checkRealtime = useCallback(function () {
+        return fetch(API + 'realtime').then(function (r) { return r.json(); }).then(realtimeReady).catch(function () { return false; });
+      }, []);
+
       function addMsg(role, text) {
         const id = ++seq.current;
         setConv(function (c) { return c.concat([{ id: id, role: role, text: text }]).slice(-80); });
+      }
+
+      // done candidates win over polls; snapshot/status candidates restore them after a reload or a missed event.
+      // No live candidates on the host: done-sourced markers expire with the host TTL (60s), snapshot-sourced clear at once.
+      function syncCand(list) {
+        if (Array.isArray(list)) {
+          if (list.length) {
+            if (candSrcRef.current !== 'done') { candSrcRef.current = 'snap'; candAtRef.current = Date.now(); setCandidates(list); }
+          } else { candSrcRef.current = null; setCandidates([]); }
+          return;
+        }
+        if (candSrcRef.current === 'done') {
+          if (Date.now() - candAtRef.current > 60000) { candSrcRef.current = null; setCandidates([]); }
+        } else if (candSrcRef.current === 'snap') { candSrcRef.current = null; setCandidates([]); }
       }
 
       const openSettings = useCallback(function () {
@@ -505,7 +576,10 @@ window.__ModuleLoader__.load({
           if (!alive) return;
           let ev;
           try { ev = JSON.parse(e.data); } catch (err) { return; }
-          if (ev.snapshot) setSnap(ev.snapshot);
+          if (ev.snapshot) {
+            setSnap(function (s) { return s && s.settings && !ev.snapshot.settings ? Object.assign({}, ev.snapshot, { settings: s.settings }) : ev.snapshot; });
+            syncCand(ev.snapshot.candidates);
+          }
           if (ev.type === 'state') setSnap(function (s) { return s ? Object.assign({}, s, { status: ev.state, task: ev.task || s.task }) : s; });
           if (ev.type === 'assistant' && ev.say) { setSay(ev.say); addMsg('bot', ev.say); }
           if (ev.type === 'task') { currentActionsRef.current = []; if (ev.task) lastTaskRef.current = String(ev.task); }
@@ -521,6 +595,10 @@ window.__ModuleLoader__.load({
           if (ev.type === 'ask') { setAsk(ev.question || ''); addMsg('bot', ev.question || ''); if (speakRef.current) speakRef.current(ev.question || ''); }
           if (ev.type === 'done') {
             setConfirmReq(null);
+            if (Array.isArray(ev.candidates)) {
+              if (ev.candidates.length) { candSrcRef.current = 'done'; candAtRef.current = Date.now(); setCandidates(ev.candidates); }
+              else { candSrcRef.current = null; setCandidates([]); }
+            }
             var doneText = (ev.summary && String(ev.summary).trim()) ? String(ev.summary).trim() : t('完成啦', 'Done');
             addMsg('ok', '✓ ' + doneText);
             taskActiveRef.current = false;
@@ -530,6 +608,7 @@ window.__ModuleLoader__.load({
             if (speakRef.current) speakRef.current(doneText);
           }
           if (ev.type === 'error') {
+            candSrcRef.current = null; setCandidates([]);
             addMsg('err', ev.error || 'error');
             if (taskActiveRef.current) {
               taskActiveRef.current = false;
@@ -539,7 +618,7 @@ window.__ModuleLoader__.load({
             }
           }
           if (ev.type === 'confirm') setConfirmReq(null);
-          if (ev.type === 'stop') { taskActiveRef.current = false; currentActionsRef.current = []; setSay(''); setAsk(null); setConfirmReq(null); addMsg('sys', t('已停止', 'Stopped')); }
+          if (ev.type === 'stop') { taskActiveRef.current = false; currentActionsRef.current = []; candSrcRef.current = null; setCandidates([]); setSay(''); setAsk(null); setConfirmReq(null); addMsg('sys', t('已停止', 'Stopped')); }
           if (ev.type === 'declined') addMsg('sys', t('已取消该动作', 'Action cancelled'));
         };
         return function () { alive = false; es.close(); };
@@ -550,7 +629,9 @@ window.__ModuleLoader__.load({
         let alive = true;
         const load = function () {
           fetch(API + 'status').then(function (r) { return r.json(); }).then(function (j) {
-            if (alive && j && j.ok) setSnap(j);
+            if (alive && j && j.ok) { setSnap(j); syncCand(j.candidates); }
+            // realtime switched off while streaming: drop the realtime socket; auto-listen falls back to segmented STT
+            if (alive && j && j.ok && !realtimeReady(j.realtime) && recRef.current && recRef.current.realtime) discardRef.current && discardRef.current();
           }).catch(function () {});
         };
         load();
@@ -632,7 +713,12 @@ window.__ModuleLoader__.load({
         const r = recRef.current; recRef.current = null;
         setRecording(false); setLevel(0);
         if (!r) return;
+        r.closed = true;
         clearInterval(r.timer);
+        // realtime bypass: close the relay socket and stop queued model audio (legacy rec has neither)
+        try { if (r.ws) r.ws.close(); } catch (e) {}
+        try { (r.sources || []).forEach(function (s) { try { s.stop(); } catch (e) {} }); } catch (e) {}
+        if (r.realtime) setSpeaking(false);
         try { r.proc.disconnect(); r.src.disconnect(); r.stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
         try { r.ac.close(); } catch (e) {}
       }, []);
@@ -704,7 +790,14 @@ window.__ModuleLoader__.load({
         const r = recRef.current; recRef.current = null;
         setRecording(false); setLevel(0);
         if (!r) return;
+        r.closed = true;
         clearInterval(r.timer);
+        if (r.realtime) {
+          // realtime bypass: hush the model voice + close the relay; no chunks → returns before /voice, never /command
+          try { if (r.ws) r.ws.close(); } catch (e) {}
+          try { (r.sources || []).forEach(function (s) { try { s.stop(); } catch (e) {} }); } catch (e) {}
+          setSpeaking(false);
+        }
         try { r.proc.disconnect(); r.src.disconnect(); r.stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
         try { await r.ac.close(); } catch (e) {}
         if (!r.chunks.length) return;
@@ -756,11 +849,131 @@ window.__ModuleLoader__.load({
       const sendTextRef = useRef(sendText);
       sendTextRef.current = sendText;
 
+      // realtime bypass: mic PCM16@24k → /api/swoop/realtime → OpenAI; model audio (PCM16@24k) back to the speakers,
+      // transcript text goes to `say`. No VAD segmentation, no /voice, no /command; stopping closes the socket + mic.
+      const startRealtime = useCallback(function (stream) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/api/swoop/realtime');
+        const rec = { stream: stream, ac: null, src: null, proc: null, realtime: true, ws: ws, sources: [], playAt: 0, closed: false, failed: false };
+        try {
+          rec.ac = new AC();
+          rec.src = rec.ac.createMediaStreamSource(stream);
+          rec.proc = rec.ac.createScriptProcessor(1024, 1, 1);
+        } catch (e) {
+          try { ws.close(); } catch (e2) {}
+          try { if (rec.proc) rec.proc.disconnect(); if (rec.src) rec.src.disconnect(); } catch (e2) {}
+          try { if (rec.ac) rec.ac.close(); } catch (e2) {}
+          throw e;
+        }
+        const ac = rec.ac, src = rec.src, proc = rec.proc;
+        if (ac.state === 'suspended' && ac.resume) { try { ac.resume(); } catch (e) {} }
+        ws.binaryType = 'arraybuffer';
+        rtTextRef.current = ''; rtFinalRef.current = false;
+        recRef.current = rec;
+        setRecording(true);
+
+        function release() {
+          rec.closed = true;
+          try { proc.disconnect(); src.disconnect(); } catch (e) {}
+          try { stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
+          try { ac.close(); } catch (e) {}
+        }
+        // realtime failure → one-line error + back to the existing segmented STT path (never /command from here)
+        function fallback(reason) {
+          if (rec.failed) return;
+          rec.failed = true;
+          rtFailRef.current = true;
+          const wasCurrent = recRef.current === rec;
+          release();
+          try { ws.close(); } catch (e) {}
+          if (wasCurrent) {
+            recRef.current = null;
+            setRecording(false); setLevel(0); setSpeaking(false);
+            if (reason) {
+              setNotice(t('实时语音出错，已回退到分段语音：', 'Realtime voice failed, using segmented voice: ') + reason);
+              if (noticeTimer.current) clearTimeout(noticeTimer.current);
+              noticeTimer.current = setTimeout(function () { noticeTimer.current = null; setNotice(''); }, 5000);
+            }
+            if (modeRef.current && uiRef.current.enabled) startRec(false);
+          }
+        }
+        function playPcm(ab) {
+          var n = Math.floor(ab.byteLength / 2);
+          if (!n || rec.closed) return;
+          var i16 = new Int16Array(ab, 0, n);
+          var buf = ac.createBuffer(1, n, 24000);
+          var f = buf.getChannelData(0);
+          for (var i = 0; i < n; i++) f[i] = i16[i] / 32768;
+          var s = ac.createBufferSource(); s.buffer = buf; s.connect(ac.destination);
+          var t0 = Math.max(ac.currentTime + 0.05, rec.playAt || 0);
+          rec.playAt = t0 + buf.duration;
+          rec.sources.push(s);
+          setSpeaking(true);
+          s.onended = function () {
+            var idx = rec.sources.indexOf(s); if (idx >= 0) rec.sources.splice(idx, 1);
+            if (!rec.sources.length && !rec.closed) setSpeaking(false);
+          };
+          try { s.start(t0); } catch (e) {}
+        }
+        ws.onopen = function () {
+          if (rec.closed) { try { ws.close(); } catch (e) {} return; }
+          proc.onaudioprocess = function (e) {
+            if (rec.closed || ws.readyState !== 1) return;
+            const buf = e.inputBuffer.getChannelData(0);
+            try { ws.send(downsampleToPcm16(buf, ac.sampleRate).buffer); } catch (err) {}
+            var sum = 0;
+            for (var i = 0; i < buf.length; i += 2) sum += buf[i] * buf[i];
+            setLevel(Math.min(1, Math.sqrt(sum / (buf.length / 2)) * 9));
+          };
+          // ScriptProcessor only fires while connected; it outputs silence, so only model audio reaches the speakers
+          src.connect(proc); proc.connect(ac.destination);
+        };
+        ws.onmessage = function (ev) {
+          if (rec.closed || recRef.current !== rec) return;
+          if (typeof ev.data === 'string') {
+            var msg; try { msg = JSON.parse(ev.data); } catch (e) { return; }
+            if (!msg) return;
+            if (msg.type === 'text' && typeof msg.delta === 'string') {
+              if (rtFinalRef.current) { rtTextRef.current = ''; rtFinalRef.current = false; }
+              rtTextRef.current += msg.delta;
+              setSay(rtTextRef.current);
+            } else if (msg.type === 'text_done') {
+              if (typeof msg.text === 'string' && msg.text) { rtTextRef.current = msg.text; setSay(msg.text); }
+              if (rtTextRef.current && !rtFinalRef.current) { addMsg('bot', rtTextRef.current); rtFinalRef.current = true; }
+            } else if (msg.type === 'response_done') {
+              if (rtTextRef.current && !rtFinalRef.current) { addMsg('bot', rtTextRef.current); rtFinalRef.current = true; }
+            } else if (msg.type === 'error') {
+              fallback(String(msg.message || 'error'));
+            }
+            return;
+          }
+          if (ev.data instanceof ArrayBuffer) playPcm(ev.data);
+          else if (ev.data && typeof ev.data.arrayBuffer === 'function') ev.data.arrayBuffer().then(function (ab) { if (!rec.closed) playPcm(ab); }).catch(function () {});
+        };
+        ws.onerror = function () {}; // onclose always follows and carries the fallback
+        ws.onclose = function (ev) {
+          if (rec.closed || rec.failed) return;
+          fallback(ev && ev.code && ev.code !== 1000 ? 'connection closed (' + ev.code + ')' : 'connection closed');
+        };
+      }, []);
+
       const startRec = useCallback(async function (stopOnly) {
-        if (recRef.current || !uiRef.current.enabled) return;
+        if (recRef.current || startingRef.current || !uiRef.current.enabled) return;
+        startingRef.current = true;
         const cfg = loadCfg(remoteRef.current);
         try {
+          // realtime bypass: normal listening only (never while TTS-speaking stopOnly), and not right after a realtime failure
+          const useRealtime = !stopOnly && !rtFailRef.current && await checkRealtime();
           const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          // Swoop Mode was left (or Swoop disabled) while the permission prompt / fetch was pending: release the mic
+          if (!modeRef.current || uiRef.current.enabled === false) { try { stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {} return; }
+          if (useRealtime) {
+            try { startRealtime(stream); return; }
+            catch (e) {
+              rtFailRef.current = true;
+              addMsg('err', t('实时语音启动失败，回退到分段语音：', 'Realtime voice failed to start, using segmented voice: ') + (e && e.message ? e.message : e));
+            }
+          }
           const AC = window.AudioContext || window.webkitAudioContext;
           const ac = new AC();
           const src = ac.createMediaStreamSource(stream);
@@ -827,17 +1040,21 @@ window.__ModuleLoader__.load({
         } catch (err) {
           addMsg('err', t('无法使用麦克风：', 'Cannot use microphone: ') + (err && err.message ? err.message : err));
           setCoolUntil(Date.now() + 5000);
-        }
+        } finally { startingRef.current = false; }
       }, []);
 
       // auto-listen: when Swoop Mode opens, and again after each task settles
       const autoRef = useRef(false);
       useEffect(function () {
-        if (!mode || !enabled) return undefined;
+        if (!mode || !enabled) {
+          if (recRef.current && recRef.current.realtime) discardRef.current && discardRef.current();
+          return undefined;
+        }
         if (!ui.autoListen) return undefined;
         if (voiceOff) return undefined;
         // one mic take at a time: normal when idle, stopOnly while Swoop speaks; swap it on state change
         if (recRef.current) {
+          if (recRef.current.realtime) return undefined; // realtime streams continuously; model voice must not swap/discard it
           if (!!recRef.current.stopOnly !== !!speaking) discardRec();
           else return undefined;
         }
@@ -929,6 +1146,8 @@ window.__ModuleLoader__.load({
           rangeRow(t('开口灵敏度', 'Mic threshold'), 'vadThreshold', 0.008, 0.08, 0.002, function (v) { return v.toFixed(3); }),
           rangeRow(t('说完后静音多久发送', 'End-of-speech silence'), 'endSilenceMs', 600, 4000, 100, function (v) { return v + ' ms'; }),
           row(t('识别语言', 'Recognition language'), selectInput('language', [['auto', t('自动', 'Auto')], ['zh', '中文'], ['en', 'English'], ['ms', 'Bahasa Melayu']])),
+          row(t('实时语音（BYO OpenAI Key）', 'Realtime voice (BYO OpenAI key)'), selectInput('realtimeMode', [['off', t('关闭（分段 STT）', 'Off (segmented STT)')], ['openai', 'OpenAI Realtime']])),
+          draft.realtimeMode === 'openai' ? row(t('实时模型', 'Realtime model'), textInput('realtimeModel', 'gpt-realtime-2.1-mini')) : null,
           h('div', { className: 'sw-set-group' }, t('模型', 'Model')),
           row(t('模型来源', 'Model source'), selectInput('modelMode', [['follow', t('跟随 DSH 默认', 'Follow DSH default')], ['custom', t('指定模型', 'Custom')]])),
           draft.modelMode === 'custom' ? row(t('Provider', 'Provider'), textInput('provider', 'provider')) : null,
@@ -1015,7 +1234,7 @@ window.__ModuleLoader__.load({
             clickTimer.current = null;
             if (uiRef.current.enabled === false) { openSettings(); return; }
             if (modeRef.current) { setMode(false); if (recRef.current) discardRef.current && discardRef.current(); return; }
-            setVoiceOff(false); setMode(true);
+            rtFailRef.current = false; setVoiceOff(false); setMode(true);
           }, 220);
         },
         onDoubleClick: function (e) {
@@ -1045,6 +1264,16 @@ window.__ModuleLoader__.load({
 
       const statusText = speaking ? t('Swoop 正在说…', 'Speaking…') : recording ? t('在听…', 'Listening…') : voiceOff ? t('麦克风已关，点浮球开', 'Mic off — click the orb') : (active ? stInfo.label : t('说句话就行…', 'Say something…'));
       const lineText = notice ? notice : (ask ? (t('需要你：', 'Input needed: ') + ask) : (error ? (t('错误：', 'Error: ') + error) : (say && !active ? '“' + say + '”' : '')));
+      const numW = numShotWidth(snap);
+      const numSh = numW * 0.6667;
+      const numList = candidates.filter(function (c) { return c && c.n != null && isFinite(Number(c.x)) && isFinite(Number(c.y)); });
+      const numLayer = numList.length ? h('div', { className: 'sw-num-layer', 'aria-hidden': 'true' },
+        numList.map(function (c, i) {
+          const label = shortNumLabel(c.label);
+          return h('div', { key: 'num-' + i + '-' + c.n, className: 'sw-num',
+              style: { left: (Number(c.x) / numW * 100) + 'vw', top: (Number(c.y) / numSh * 100) + 'vh' } },
+            String(c.n), label ? h('span', { className: 'sw-num-label' }, label) : null);
+        })) : null;
 
       return h('div', { className: rootClass, style: { zIndex: 80, pointerEvents: 'none' } },
         h('style', null, CSS),
@@ -1055,6 +1284,7 @@ window.__ModuleLoader__.load({
         (ui.showStatusChip && statusText) ? h('div', { className: 'sw-mini-status', style: { left: (pos + orbSize / 2) + 'px', top: (14 + orbSize + 6) + 'px' } }, statusText) : null,
         lineText ? h('div', { className: 'sw-mini-say' }, lineText) : null,
         confirmCard,
+        numLayer,
         sheet
       );
     }

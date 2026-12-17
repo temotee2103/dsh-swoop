@@ -1,7 +1,8 @@
-// host/live.js — standalone OpenAI Realtime (WebSocket) session abstraction.
-// Deliberately NOT wired into host/engine.js: this module only shapes and sends realtime events so the
-// handshake / audio / close sequence is testable offline with a fake WebSocket (no key, no network).
+// host/live.js — OpenAI Realtime (WebSocket) session + the tiny RFC 6455 frame codec the
+// same-origin relay in host/server.js needs (no ws dependency). Session events stay testable
+// offline with a fake WebSocket (no key, no network).
 // Audio carried here is PCM16 little-endian, 24 kHz, mono = OpenAI `audio/pcm` at rate 24000.
+import { createHash, randomBytes } from 'node:crypto';
 
 const REALTIME_URL = 'wss://api.openai.com/v1/realtime';
 
@@ -31,13 +32,82 @@ function buildSessionUpdate(model) {
     type: 'session.update',
     session: {
       model,
-      instructions: 'You are Swoop, a realtime desktop assistant. Keep spoken replies short.',
+      instructions: 'You are Swoop, a realtime computer-operation assistant embedded in the user\'s desktop. You have no tools in this session: do not claim to click or type. Reply briefly by voice with what the user should do; keep spoken replies short.',
       output_modalities: ['audio'],
       audio: {
         input: { format: { type: 'audio/pcm', rate: 24000 } },
         output: { format: { type: 'audio/pcm', rate: 24000 }, voice: 'alloy' },
       },
     },
+  };
+}
+
+// ── RFC 6455 helpers for the server-side client bridge (server↔browser) ──
+
+const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
+
+/** Sec-WebSocket-Accept value for a client's Sec-WebSocket-Key. */
+export function wsAcceptKey(clientKey) {
+  return createHash('sha1').update(String(clientKey) + WS_GUID).digest('base64');
+}
+
+/** One unmasked (server) or masked (client) WebSocket frame. opcode: 1 text, 2 binary, 8 close, 9 ping, 10 pong. */
+export function encodeWsFrame(opcode, payload = Buffer.alloc(0), { mask = false, maskKey } = {}) {
+  const data = Buffer.isBuffer(payload) ? payload : Buffer.from(typeof payload === 'string' ? payload : payload);
+  const len = data.length;
+  let header;
+  if (len < 126) { header = Buffer.alloc(2); header[1] = len; }
+  else if (len < 65536) { header = Buffer.alloc(4); header[1] = 126; header.writeUInt16BE(len, 2); }
+  else { header = Buffer.alloc(10); header[1] = 127; header.writeBigUInt64BE(BigInt(len), 2); }
+  header[0] = 0x80 | (opcode & 0x0f);
+  if (!mask) return Buffer.concat([header, data]);
+  const key = maskKey || randomBytes(4);
+  header[1] |= 0x80;
+  const masked = Buffer.allocUnsafe(len);
+  for (let i = 0; i < len; i++) masked[i] = data[i] ^ key[i & 3];
+  return Buffer.concat([header, key, masked]);
+}
+
+/** Incremental WebSocket frame decoder. push(chunk) feeds bytes; data messages → onMessage(opcode, Buffer), control frames → onControl(opcode, Buffer). */
+export function createWsDecoder({ onMessage = () => {}, onControl = () => {} } = {}) {
+  let buf = Buffer.alloc(0);
+  let fragments = [];
+  let fragOpcode = 0;
+  return {
+    push(chunk) {
+      if (chunk && chunk.length) buf = buf.length ? Buffer.concat([buf, chunk]) : Buffer.from(chunk);
+      while (buf.length >= 2) {
+        const b0 = buf[0]; const b1 = buf[1];
+        const fin = (b0 & 0x80) !== 0; const opcode = b0 & 0x0f; const masked = (b1 & 0x80) !== 0;
+        let len = b1 & 0x7f; let offset = 2;
+        if (len === 126) { if (buf.length < 4) return; len = buf.readUInt16BE(2); offset = 4; }
+        else if (len === 127) {
+          if (buf.length < 10) return;
+          const big = buf.readBigUInt64BE(2);
+          if (big > 0x7fffffffn) throw new Error('ws frame too large');
+          len = Number(big); offset = 10;
+        }
+        let maskKey = null;
+        if (masked) { if (buf.length < offset + 4) return; maskKey = buf.subarray(offset, offset + 4); offset += 4; }
+        if (buf.length < offset + len) return;
+        const payload = Buffer.from(buf.subarray(offset, offset + len));
+        if (maskKey) for (let i = 0; i < payload.length; i++) payload[i] ^= maskKey[i & 3];
+        buf = buf.subarray(offset + len);
+        if (opcode >= 0x8) { onControl(opcode, payload); continue; }
+        if (opcode === 0x0) {
+          if (!fragOpcode) throw new Error('unexpected ws continuation frame');
+          fragments.push(payload);
+          if (fin) { const all = Buffer.concat(fragments); const op = fragOpcode; fragments = []; fragOpcode = 0; onMessage(op, all); }
+          continue;
+        }
+        if (opcode === 0x1 || opcode === 0x2) {
+          if (fin) onMessage(opcode, payload); else { fragOpcode = opcode; fragments = [payload]; }
+          continue;
+        }
+        throw new Error('unsupported ws opcode ' + opcode);
+      }
+    },
+    get buffered() { return buf.length; },
   };
 }
 
