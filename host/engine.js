@@ -3,6 +3,9 @@ import { randomUUID, createHash } from 'node:crypto';
 import { appendFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { matchLocalCommand } from './commands.js';
+import { matchGroundingCommand, parseCandidates, GROUNDING_SYSTEM } from './grounding.js';
+import { defaultWorkflowsPath, matchWorkflowCommand, readWorkflows, saveWorkflow } from './workflows.js';
 
 const DEBUG_LOG = path.join(path.dirname(fileURLToPath(import.meta.url)), 'swoop-debug.log');
 function dbg(obj) { try { appendFileSync(DEBUG_LOG, JSON.stringify({ t: new Date().toISOString(), ...obj }) + '\n'); } catch {} }
@@ -49,6 +52,9 @@ const SETTLE_MAX_MS = 900;
 const SETTLE_INTERVAL_MS = 120;
 const STALE_RECAP_DELAY_MS = 200;
 const STALE_RECAP_TRIES = 2;
+const SCROLL_FOLLOWUP_MS = 15000;
+const CANDIDATES_TTL_MS = 60000;
+const GROUNDING_MAX_TOKENS = 1200;
 
 function pickDefaultModel(ctx) {
   try {
@@ -196,6 +202,20 @@ export function createEngine({ ctx, bridge, log, settings }) {
   let info = null;           // bridge capabilities + model info
   let lastAccepted = ''; let lastAcceptedAt = 0;
   let effortUnsupported = false; // set once prepareCall rejects reasoningEffort; stays off for this engine
+  let lastScroll = null;     // { direction: 'down'|'up', at } — follow-up scrolls valid for 15s
+  let candidates = null;     // { list, shot, at } — last "show numbers" result, valid for 60s
+  let recording = null;      // { name, steps: [] } while recording a local workflow
+
+  function workflowsFile() {
+    const p = cfg(settings).workflowsPath;
+    return typeof p === 'string' && p.trim() ? p : defaultWorkflowsPath();
+  }
+  function freshCandidates() {
+    return candidates && Date.now() - candidates.at <= CANDIDATES_TTL_MS ? candidates : null;
+  }
+  function localPlatform() {
+    return info?.platform || bridge?.ready?.platform || process.platform;
+  }
 
   function emit(type, payload = {}) {
     const ev = { type, at: Date.now(), ...payload };
@@ -210,6 +230,7 @@ export function createEngine({ ctx, bridge, log, settings }) {
       capabilities: info,
       latestShotAt: latestShot?.at || null,
       stats: lastStats,
+      candidates: freshCandidates()?.list || null,
     };
   }
 
@@ -356,6 +377,56 @@ export function createEngine({ ctx, bridge, log, settings }) {
     }
   }
 
+  /**
+   * Run one local command (scroll/click/double-click/type/press) straight through the bridge.
+   * Returns { action, result, summary } or null when the run was aborted.
+   */
+  async function runLocalCommand(cmd, signal) {
+    if (!cmd || typeof cmd !== 'object') throw new Error('无效的本地命令');
+    if (signal?.aborted) return null;
+    const okOrThrow = (r, fallback) => {
+      if (!r || signal?.aborted) return false;
+      if (r.ok === false) throw new Error(r.error || fallback);
+      return true;
+    };
+    switch (cmd.kind) {
+      case 'scroll': {
+        const dy = Number(cmd.dy);
+        if (!Number.isFinite(dy) || dy === 0) throw new Error('scroll needs dy');
+        const r = await bridge.request('scroll', { dy });
+        if (!okOrThrow(r, 'scroll failed')) return null;
+        return { action: { action: 'scroll', dy }, result: r, summary: dy < 0 ? '已向下滚动' : '已向上滚动' };
+      }
+      case 'click':
+      case 'double-click': {
+        const cur = await bridge.request('cursor', {});
+        if (!cur || signal?.aborted) return null;
+        if (cur.ok === false) throw new Error(cur.error || '无法获取指针位置');
+        const x = Number(cur.x), y = Number(cur.y);
+        if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error('无法获取指针位置');
+        const count = cmd.kind === 'double-click' ? 2 : 1;
+        const r = await bridge.request('click', { x, y, button: 'left', count });
+        if (!okOrThrow(r, 'click failed')) return null;
+        return { action: { action: 'click', x, y, button: 'left', count }, result: r, summary: cmd.kind === 'double-click' ? '已双击' : '已点击' };
+      }
+      case 'type': {
+        const text = typeof cmd.text === 'string' ? cmd.text : '';
+        const r = await bridge.request('type', { text });
+        if (!okOrThrow(r, 'type failed')) return null;
+        return { action: { action: 'type', text }, result: r, summary: '已输入' };
+      }
+      case 'press': {
+        const keys = cmd.keys || cmd.key || cmd.combo;
+        if (!keys) throw new Error('press needs keys');
+        const r = await bridge.request('key', { keys });
+        if (!okOrThrow(r, 'key failed')) return null;
+        return { action: { action: 'key', keys }, result: r, summary: '已按键 ' + keys };
+      }
+      default:
+        throw new Error('unknown local command: ' + cmd.kind);
+    }
+  }
+
   async function callModel(sel, systemText, shot, signal, maxTokens = DEFAULTS.maxTokensPerStep) {
     const llm = ctx.get('llm');
     const attachments = ctx.get('attachments');
@@ -440,6 +511,22 @@ export function createEngine({ ctx, bridge, log, settings }) {
     };
     abortCtrl = new AbortController();
     const signal = abortCtrl.signal;
+    const remember = (summaryText) => {
+      if (cfg(settings).memoryEnabled === false) return;
+      recentDone.push({ task: task || '', summary: summaryText, at: Date.now() });
+      if (recentDone.length > 5) recentDone.splice(0, recentDone.length - 5);
+    };
+    // Finish a no-model/local turn: one step, zero model time and zero tokens unless the path says otherwise.
+    const finishLocal = (summaryText, actionObj, actionCount = 1, rememberIt = false, extra = null) => {
+      steps = 1; st.steps = 1; st.actionCount = actionCount;
+      say = summaryText; summary = summaryText;
+      if (actionObj !== undefined) lastAction = actionObj;
+      emit('assistant', { say, step: 1 });
+      if (actionObj) emit('action', { action: actionObj, say, step: 1 });
+      if (rememberIt) remember(summaryText);
+      lastStats = statsNow();
+      emit('done', { summary, stats: lastStats, ...(extra || {}) });
+    };
 
     try {
       const macro = typeof task === 'string' ? MACROS.find((m) => m.re.test(task)) : null;
@@ -476,6 +563,164 @@ export function createEngine({ ctx, bridge, log, settings }) {
         }
       }
       if (signal.aborted) return;
+
+      // ---- local fast paths (before model selection): workflows → numbered grounding → local commands
+      const localText = typeof task === 'string' ? task : '';
+      const fastOk = !signal.aborted && status !== 'confirming';
+
+      const wf = fastOk && localText ? matchWorkflowCommand(localText) : null;
+      if (wf) {
+        if (wf.kind === 'save') {
+          recording = { name: wf.name, steps: [] };
+          status = 'acting';
+          emit('state', { state: status, task });
+          finishLocal(`开始录制工作流 ${wf.name}（说 end workflow 保存）`, null, 0, false);
+          return;
+        }
+        if (wf.kind === 'end') {
+          if (!recording) { fail('当前没有正在录制的工作流'); return; }
+          const rec = recording;
+          recording = null;
+          try { saveWorkflow(workflowsFile(), rec.name, rec.steps); }
+          catch (err) { fail('保存工作流失败：' + String(err?.message || err)); return; }
+          status = 'acting';
+          emit('state', { state: status, task });
+          finishLocal(`已保存工作流 ${rec.name}（${rec.steps.length} 步）`, null, 0, false);
+          return;
+        }
+        if (wf.kind === 'list') {
+          const names = Object.keys(readWorkflows(workflowsFile()));
+          status = 'acting';
+          emit('state', { state: status, task });
+          finishLocal(names.length ? `已保存的工作流：${names.join('、')}` : '暂无已保存的工作流', null, 0, false);
+          return;
+        }
+        const all = readWorkflows(workflowsFile());
+        const list = all[wf.name];
+        if (!Array.isArray(list)) { fail(`没有找到工作流：${wf.name}`); return; }
+        status = 'acting';
+        emit('state', { state: status, task });
+        let replayed = 0;
+        try {
+          for (const step of list) {
+            if (signal.aborted) return;
+            const out = await runLocalCommand(step, signal);
+            if (!out || signal.aborted) return;
+            if (step.kind === 'scroll') lastScroll = { direction: step.direction, at: Date.now() };
+            replayed++;
+            lastAction = { ...out.action, result: out.result };
+            emit('action', { action: lastAction, say: '', step: 1 });
+          }
+        } catch (err) {
+          if (signal.aborted) return;
+          fail(String(err?.message || err));
+          return;
+        }
+        if (signal.aborted) return;
+        finishLocal(`已重放 ${replayed} 步`, undefined, replayed, true);
+        return;
+      }
+
+      const gr = fastOk && localText ? matchGroundingCommand(localText) : null;
+      if (gr) {
+        if (gr.kind === 'cancel') {
+          candidates = null;
+          status = 'acting';
+          emit('state', { state: status, task });
+          finishLocal('已取消编号', null, 0, false, { candidates: [] });
+          return;
+        }
+        if (gr.kind === 'click') {
+          const cur = freshCandidates();
+          if (!cur) {
+            fail(candidates ? '编号已过期（超过 60 秒），请重新显示编号' : '还没有显示编号，请先说 show numbers');
+            candidates = null;
+            return;
+          }
+          const cand = cur.list.find((c) => c.n === gr.n);
+          if (!cand) { fail(`没有编号 ${gr.n} 的位置，请重新显示编号`); return; }
+          status = 'acting';
+          emit('state', { state: status, task });
+          let res;
+          const p = mapPoint(cand.x, cand.y, cur.shot);
+          try {
+            res = await bridge.request('click', { x: p.x, y: p.y, button: 'left', count: 1 });
+          } catch (err) {
+            if (signal.aborted) return;
+            fail(String(err?.message || err));
+            return;
+          }
+          if (signal.aborted) return;
+          if (res && res.ok === false) { fail(res.error || 'click failed'); return; }
+          finishLocal(`已点击 ${gr.n}`, { action: 'click', x: p.x, y: p.y, button: 'left', count: 1, n: gr.n, label: cand.label, result: res }, 1, true);
+          return;
+        }
+        // show numbers: capture once, ask the configured model once for candidates.
+        const sel0 = modelSelection();
+        if (!sel0) { fail('未找到默认模型（agentDefaultModel 为空）'); return; }
+        const mi = await detectModelInfo(sel0);
+        if (signal.aborted) return;
+        if (!mi.ok) {
+          fail(mi.error || `当前默认模型 ${sel0.provider}/${sel0.model} 不支持图片输入（modalities: ${(mi.modalities || []).join(',') || '未知'}），请到模型设置里换一个支持视觉的模型。`);
+          return;
+        }
+        candidates = null;
+        status = 'thinking';
+        emit('state', { state: status, task });
+        let shot;
+        try { shot = await capture(); }
+        catch (err) { if (signal.aborted) return; fail(String(err?.message || err)); return; }
+        if (signal.aborted) return;
+        const gCfg = cfg(settings);
+        const gMaxTokens = Math.max(intIn(gCfg.maxTokensPerStep, DEFAULTS.maxTokensPerStep, 1, 100000), GROUNDING_MAX_TOKENS);
+        const tMod0 = Date.now();
+        let result;
+        try {
+          modelCalls++;
+          result = await callModel(sel0, GROUNDING_SYSTEM, shot, signal, gMaxTokens);
+        } catch (err) {
+          st.modelMs += Date.now() - tMod0;
+          if (signal.aborted) return;
+          fail(String(err?.message || err));
+          return;
+        }
+        st.modelMs += Date.now() - tMod0;
+        if (signal.aborted) return;
+        est += Math.floor((GROUNDING_SYSTEM.length + (result.userText || '').length) / 4) + 800;
+        lastModelText = result.text;
+        let list;
+        try { list = parseCandidates(result.text, shot); }
+        catch (err) { fail(String(err?.message || err)); return; }
+        candidates = { list, shot, at: Date.now() };
+        status = 'acting';
+        emit('state', { state: status, task });
+        finishLocal(`已在屏幕上标出 ${list.length} 个可点击位置（说 click 编号）`, { action: 'numbers', count: list.length, result: { ok: true } }, 0, false, { candidates: list });
+        return;
+      }
+
+      let localCmd = fastOk && localText ? matchLocalCommand(localText, localPlatform()) : null;
+      if (localCmd) {
+        if (localCmd.kind === 'scroll-more') {
+          const now = Date.now();
+          if (!lastScroll) { fail('还没有滚动记录，无法继续滚动'); return; }
+          if (now - lastScroll.at > SCROLL_FOLLOWUP_MS) { fail('上次滚动已超过 15 秒，无法继续滚动'); return; }
+          localCmd = { kind: 'scroll', direction: lastScroll.direction, amount: localCmd.amount, dy: lastScroll.direction === 'down' ? -localCmd.amount : localCmd.amount };
+        }
+        status = 'acting';
+        emit('state', { state: status, task });
+        let out;
+        try { out = await runLocalCommand(localCmd, signal); }
+        catch (err) {
+          if (signal.aborted) return;
+          fail(String(err?.message || err));
+          return;
+        }
+        if (!out || signal.aborted) return;
+        if (localCmd.kind === 'scroll') lastScroll = { direction: localCmd.direction, at: Date.now() };
+        if (recording) recording.steps.push({ ...localCmd });
+        finishLocal(out.summary, { ...out.action, result: out.result }, 1, true);
+        return;
+      }
 
       const sel0 = modelSelection();
       if (!sel0) { fail('未找到默认模型（agentDefaultModel 为空）'); keepError = true; return; }
@@ -721,5 +966,6 @@ export function createEngine({ ctx, bridge, log, settings }) {
     detectModelInfo,
     modelSelection,
     lastModelText: () => lastModelText,
+    get candidates() { return freshCandidates()?.list || null; },
   };
 }

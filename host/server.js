@@ -1,5 +1,6 @@
 /** Same-origin routes on the DSH web server: /api/swoop/* */
 import { getSettings, updateSettings } from './settings.js';
+import { transcribeWithWhisper } from './local-whisper.js';
 
 const PREFIX = '/api/swoop';
 
@@ -110,12 +111,20 @@ export function registerRoutes(ctx, engine, helpers) {
     if (typeof body.wav !== 'string' || !body.wav) return json(res, 400, { error: 'wav (base64) required' });
     const audio = Buffer.from(body.wav, 'base64');
     if (audio.length < 44) return json(res, 400, { error: 'audio too short' });
+    let language = typeof body.language === 'string' && body.language ? body.language : undefined;
+    if (language === 'auto') language = undefined;
+    const whisperUrl = String(getSettings().whisperUrl || '').trim();
+    if (whisperUrl) {
+      try {
+        return json(res, 200, await transcribeWithWhisper(new Uint8Array(audio), whisperUrl, language, 8000));
+      } catch (err) {
+        helpers.log(`swoop: local whisper failed (${String(err?.message || err)}) — falling back to DSH STT`);
+      }
+    }
     const stt = ctx.get('speechToText');
     if (!stt || typeof stt.resolve !== 'function') return json(res, 503, { error: 'speechToText 服务不可用' });
     try {
       const snapshot = stt.snapshot?.();
-      let language = typeof body.language === 'string' && body.language ? body.language : undefined;
-      if (language === 'auto') language = undefined;
       const spec = stt.resolve({ audio: new Uint8Array(audio), language });
       let transcript = null, lastErr = null;
       for (let i = 0; i < 3 && !transcript; i++) {
@@ -128,7 +137,7 @@ export function registerRoutes(ctx, engine, helpers) {
         }
       }
       if (!transcript) throw lastErr;
-      json(res, 200, { ok: true, text: transcript.text, audioSeconds: transcript.audioSeconds, inferenceSeconds: transcript.inferenceSeconds, providers: (snapshot?.providers || []).map((p) => ({ id: p.id, name: p.name, location: p.location })) });
+      json(res, 200, { ok: true, engine: 'dsh', text: transcript.text, audioSeconds: transcript.audioSeconds, inferenceSeconds: transcript.inferenceSeconds, providers: (snapshot?.providers || []).map((p) => ({ id: p.id, name: p.name, location: p.location })) });
     } catch (err) {
       json(res, 500, { ok: false, error: String(err?.message || err) });
     }

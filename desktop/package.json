@@ -1,0 +1,15 @@
+{
+  "name": "dsh-swoop-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Standalone Electron shell for Swoop: tray, Ctrl+Space bar, Esc stop and local quick commands without DSH or a model.",
+  "main": "main.js",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/"
+  },
+  "devDependencies": {
+    "electron": "^45.8.1"
+  }
+}

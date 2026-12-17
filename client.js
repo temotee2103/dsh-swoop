@@ -708,8 +708,11 @@ window.__ModuleLoader__.load({
         try { r.proc.disconnect(); r.src.disconnect(); r.stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
         try { await r.ac.close(); } catch (e) {}
         if (!r.chunks.length) return;
-        const wav = encodeWav(r.chunks, r.rate);
-        const j = await post('voice', { wav: bytesToBase64(wav), language: (uiRef.current && uiRef.current.language) || 'auto' });
+        const lang = (uiRef.current && uiRef.current.language) || 'auto';
+        let j;
+        // early /voice already answered for this exact take: skip the second upload
+        if (!r.stopOnly && r.earlyText) j = { ok: true, text: r.earlyText };
+        else j = await post('voice', { wav: bytesToBase64(encodeWav(r.chunks, r.rate)), language: lang });
         if (!(j && j.ok && j.text)) {
           if (j && j.ok) { /* silence / nothing heard — just keep listening */ }
           else { addMsg('err', (j && j.error) || t('语音识别失败', 'Speech recognition failed')); setCoolUntil(Date.now() + 3000); }
@@ -761,10 +764,12 @@ window.__ModuleLoader__.load({
           const AC = window.AudioContext || window.webkitAudioContext;
           const ac = new AC();
           const src = ac.createMediaStreamSource(stream);
-          const proc = ac.createScriptProcessor(4096, 1, 1);
+          // 1024 samples (~21ms @48k): finer silence steps so the early cut lands close to half of endSilenceMs
+          const proc = ac.createScriptProcessor(1024, 1, 1);
           const chunks = [];
           const rec = { stream: stream, ac: ac, src: src, proc: proc, chunks: chunks, rate: ac.sampleRate, cfg: cfg,
             stopOnly: !!stopOnly,
+            earlyTried: false, earlySeq: 0, earlyText: '',
             vad: { speaking: false, lastVoice: 0, startAt: Date.now(), lastLevel: 0 } };
           proc.onaudioprocess = function (e) {
             const buf = e.inputBuffer.getChannelData(0);
@@ -781,12 +786,28 @@ window.__ModuleLoader__.load({
               if (!v.speaking) {
                 if (v.loud === 1) v.firstLoudAt = now;
                 if (v.loud >= 3) { v.speaking = true; v.speechStart = v.firstLoudAt || now; }
-              }
+              } else { rec.earlySeq++; rec.earlyText = ''; } // kept talking: any early result for this take is stale
               v.lastVoice = now;
             } else { v.loud = 0; }
             if (now - v.lastLevel > 110) {
               v.lastLevel = now;
               setLevel(Math.min(1, rms * 9));
+            }
+            // early /voice at half the end silence: short takes only, once per take, never for stopOnly.
+            // It is not a send: sendTimesRef/lastSentRef stay untouched until stopRec consumes earlyText.
+            if (v.speaking && !rec.stopOnly && !rec.earlyTried && now - v.lastVoice >= cfg.endSilenceMs / 2
+                && now - v.speechStart <= 3000 && v.lastVoice - v.speechStart >= cfg.minSpeechMs) {
+              rec.earlyTried = true;
+              const mySeq = ++rec.earlySeq;
+              const myVoice = v.lastVoice;
+              try {
+                const preWav = encodeWav(chunks, rec.rate);
+                post('voice', { wav: bytesToBase64(preWav), language: (uiRef.current && uiRef.current.language) || 'auto', pre: true }).then(function (j) {
+                  // only land if this is still the same take, same utterance end, still in silence
+                  if (recRef.current !== rec || !rec.vad.speaking || rec.vad.lastVoice !== myVoice || rec.earlySeq !== mySeq) return;
+                  if (j && j.ok && typeof j.text === 'string' && j.text.trim()) rec.earlyText = j.text;
+                }).catch(function () {});
+              } catch (e) {}
             }
             if (v.speaking && now - v.lastVoice > cfg.endSilenceMs) {
               if (v.lastVoice - v.speechStart < cfg.minSpeechMs) {

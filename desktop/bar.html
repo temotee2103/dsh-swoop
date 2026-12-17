@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Swoop</title>
+  <link rel="stylesheet" href="bar.css">
+</head>
+<body>
+  <div id="bar">
+    <div class="orb" id="orb" aria-hidden="true"></div>
+    <input id="cmd" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Swoop quick command">
+    <span id="status" role="status" aria-live="polite"></span>
+  </div>
+  <script src="bar.js" defer></script>
+</body>
+</html>

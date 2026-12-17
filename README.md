@@ -30,6 +30,15 @@ it watches your screen, listens to you, and drives the mouse and keyboard for yo
 
 ---
 
+## What's new in v0.16 — Opensky-inspired P0–P2 batch
+
+- **P0 desktop shell (`desktop/`)** — standalone Electron 45 app: tray (show/hide, stop, start-with-system, quit), global **Ctrl+Space** toggle, Esc stop in the bar, frameless always-on-top 560×64 glass bar with glowing orb + input + status ms, single instance, light/dark-free minimal UI. **Local fast commands run without any model** through `native/swoop_bridge.py`: scroll / click / double click / type / press / show label / screenshot (hidden bar → capture → clipboard) / open app (whitelist: downloads, files, calculator, notepad, settings) in English / 中文 / Bahasa Melayu, plus 15 s contextual "scroll more". Verified: syntax 4/4, parse unit tests 21/21, **real Electron launch self-test** (en + zh-CN): bridge ping OK, typed `show label Swoop self-test` → "Label shown · 10 ms", temporary label window auto-closed; single-instance test exit 0. Run: `cd desktop; npm install; npm start` (Electron binary already installed locally, node_modules git-ignored).
+- **P0 local fast path in the DSH engine** — `host/commands.js` (en/zh/ms scroll/click/type/press + "再滚动一点/sikit lagi" 15 s context), `host/grounding.js` (`show numbers` → model returns numbered candidates → `click 2` by number, 60 s TTL; candidates exposed on done/snapshot; overlay not yet drawn), `host/workflows.js` (save workflow <name> … end workflow → run <name>; `~/.dsh/swoop-workflows.json`); engine runs workflows → grounding → local commands before any model call; 18 new tests.
+- **P0 voice head-start + local Whisper option** — capture block 1024 (≈21 ms); early `pre:true` transcript fires when silence reaches half of endSilenceMs for utterances ≤3 s, discarded if speech resumes, reused at real end (no second upload); stopOnly takes never pre-transcribe; `host/local-whisper.js` posts multipart to `{whisperUrl}/inference` (8 s) and `/voice` falls back to DSH STT on failure; new `whisperUrl` setting (empty = DSH STT). 13 new tests + vm simulation 7/7.
+- **P1 Realtime module (not wired)** — `host/live.js`: OpenAI Realtime WebSocket session (session.update with PCM16 24k, input_audio_buffer.append base64, sendScreenshot event, onEvent, close); 12 fake-WebSocket tests; **never connected to a real service**.
+- **P2 docs** — `docs/BENCHMARKS.md` (only real measured numbers ours vs clearly-labelled third-party Opensky figures), `docs/COSTS.md` (assumptions + third-party realtime $/h), README "Toward Opensky (roadmap)".
+- **Tests** — `node --test tests/` → **106 pass / 0 fail** (engine, bridge e2e, commands, live, voice-local); `node --test desktop/test/` → **21 pass / 0 fail**.
+
 ## Field verification (v0.15.0)
 
 - **Real model, live host**: an observe-only task ran through the running DSH host with the configured default model `deepseek-official/deepseek-flash` — 1 step, `lastError: null`, raw reply `{"action":"done","summary":"当前前台是 Microsoft Edge 浏览器，正在显示 GitHub 上的 temotee2103/dsh-swoop 仓库页面。"}` (an earlier call in the same session returned prose instead of JSON — real-model flakiness, recorded in docs/VERIFICATION.md).
@@ -273,3 +282,7 @@ Made with pride in **Malaysia 🇲🇾** by [temotee2103](https://github.com/tem
 ## License
 
 MIT © temotee2103
+
+## Toward Opensky (roadmap)
+
+We borrow three ideas from Opensky's public README: a **local fast path** (answer common commands on-device with no model round-trip — Swoop already ships a few Windows task macros), a **voice head-start** (get the utterance to the model before the speaker has fully stopped), and a **streaming connection** (one persistent realtime session carrying audio and screen frames instead of a fresh HTTP model call per step). Current status: `host/live.js` exists as a standalone, offline-tested OpenAI Realtime session abstraction (`session.update`, PCM16 24 kHz mono audio append, close/cleanup) but is **not wired into the engine yet**; the local-command path and voice head-start are still being implemented separately. All third-party numbers are public references, not our measurements — see [docs/BENCHMARKS.md](docs/BENCHMARKS.md) and [docs/COSTS.md](docs/COSTS.md).
