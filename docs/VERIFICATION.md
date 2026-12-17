@@ -170,3 +170,12 @@ $ npm test                        # exit 0
 | `package.json` | 仅在 `scripts` 增加 `test` / `test:unit` / `test:e2e` / `verify`；`version` 等其它字段未改 |
 
 未改动：`client.js`、`host/*`、`native/*`、`tests/engine.test.mjs`、`README.md`、`docs/PLAN.md`；未执行 git commit / push。
+
+---
+
+## Lead verification update — 2026-12-17 (after v0.14.0)
+
+- **GitHub Actions CI really ran** on the v0.14.0 push (run 49992875098, main): jobs `test (windows-latest)`, `test (ubuntu-latest)`, `test (macos-latest)` all **success**; tag run 49992900557 also success. (Runner-side capture may have been skipped where no display/permission; the job status is from GitHub.)
+- **Global emergency hotkey real key press PASS**: with the live plugin temporarily disabled (so it released Ctrl+Alt+Esc), `python scripts/e2e_input.py` on Windows 11 got:
+  `[hotkey] sent Ctrl+Alt+Esc once via keybd_event(...)` → `event=[{"event":"emergency","name":"hotkey"}] latency_ms=172.3 -> PASS`; paste PASS (exact, clipboard restored 410 chars), drag PASS (press=1 moves=24 release=1, end distance 0.00 px), bridge exit 0. Plugin re-enabled afterwards (`applied`).
+- Still unverified: real paid-model end-to-end task, real microphone/TTS echo, macOS/Linux real hardware (only GitHub runner unit/bridge jobs), multi-monitor capture, DSH built-in Settings projection.
