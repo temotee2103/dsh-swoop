@@ -179,3 +179,10 @@ $ npm test                        # exit 0
 - **Global emergency hotkey real key press PASS**: with the live plugin temporarily disabled (so it released Ctrl+Alt+Esc), `python scripts/e2e_input.py` on Windows 11 got:
   `[hotkey] sent Ctrl+Alt+Esc once via keybd_event(...)` → `event=[{"event":"emergency","name":"hotkey"}] latency_ms=172.3 -> PASS`; paste PASS (exact, clipboard restored 410 chars), drag PASS (press=1 moves=24 release=1, end distance 0.00 px), bridge exit 0. Plugin re-enabled afterwards (`applied`).
 - Still unverified: real paid-model end-to-end task, real microphone/TTS echo, macOS/Linux real hardware (only GitHub runner unit/bridge jobs), multi-monitor capture, DSH built-in Settings projection.
+
+## Real-model end-to-end (Lead, 2026-12-17 ~15:31 local)
+
+Triggered through the live DSH host (temporary dev file hook, reverted right after) with the configured default model `deepseek-official/deepseek-flash`, observe-only task “只观察，不要点击、不要输入任何东西。用一句中文告诉我现在前台是哪个应用，然后立刻 done。”
+- Run 1 (steps=2, elapsedMs=4792, modelMs=4009): `lastError: "model did not return a JSON action"` — the real model answered in prose/no parseable JSON on that call (flaky first call; raw text was not captured).
+- Run 2 (steps=1, lastError null, status idle): raw `lastModelText = {"action":"done","summary":"当前前台是 Microsoft Edge 浏览器，正在显示 GitHub 上的 temotee2103/dsh-swoop 仓库页面。"}` — real vision + JSON action + done summary worked end to end (tiny cost on the user's DSH model bill).
+- TTS playback of the summary was not observed/heard by the Lead; real microphone path not exercised.
